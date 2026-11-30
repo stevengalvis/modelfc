@@ -44,7 +44,7 @@ def download_archive(row, *, opener=urllib.request.urlopen, sleep=time.sleep,
                 if error.code in RETRYABLE_HTTP_CODES and attempt + 1 < max_attempts:
                     sleep(BACKOFF_SECONDS[min(attempt, len(BACKOFF_SECONDS) - 1)])
                     continue
-                if error.code == 404 or error.code in RETRYABLE_HTTP_CODES:
+                if error.code in (403, 404) or error.code in RETRYABLE_HTTP_CODES:
                     break
                 raise
             except (urllib.error.URLError, TimeoutError, OSError) as error:
