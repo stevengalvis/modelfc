@@ -3,6 +3,23 @@
 Start with the relevant section of the [task map](docs/AGENT_TASK_MAP.md);
 load linked source and runbooks only as needed.
 
+## Repository ownership
+
+Both repositories use the same ZEN Linear team and existing `Repository:` routing.
+ModelFC owns football application behavior: league integrations, models, input
+contracts, forecasts, application storage, capture, settlement and reporting.
+`stevengalvis/zeno-agent-infra` owns reusable task execution, worker isolation,
+testing, PR publication, releases and result delivery. A factory change needs an
+identified reusable infrastructure requirement; launching an application does
+not transfer ownership of its validation or state setup to the factory.
+
+Before submitting a coding task, the orchestrator checks its requirements against
+this boundary and states the ownership reason in the task body. Before merging,
+check the actual diff against the same boundary. Workers report conflicting
+scope for task correction; do not silently switch repositories. These are checks
+within existing task preparation and PR review, not an extra approval stage.
+For queued work, use the factory's [stalled-request guidance](https://github.com/stevengalvis/zeno-agent-infra/blob/main/codex-container/AUTOMATIC-PICKUP.md#stalled-requests-and-reconciliation).
+
 ## Default solo-builder workflow
 
 Use the lightest process that matches the risk of the change.
