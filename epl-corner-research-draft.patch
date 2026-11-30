@@ -1,0 +1,1502 @@
+diff --git a/docs/EPL_CORNERS_PILOT_PACKET.md b/docs/EPL_CORNERS_PILOT_PACKET.md
+index 5d5dbc54..22619915 100644
+--- a/docs/EPL_CORNERS_PILOT_PACKET.md
++++ b/docs/EPL_CORNERS_PILOT_PACKET.md
+@@ -39,10 +39,13 @@ information available at historical kickoff. Bootstrap draws retain dates within
+ seasons but do not address adjacent-date dependence, refitting or multiple correlated
+ comparisons. No odds-based edge, returns or prospective qualification is established.
+ 
+-## Fixed calibration follow-up, ready locally but actual results missing
++## Fixed calibration follow-up completed; qualification remains separate
+ 
+-The real paired rows remain private on the VPS; none were available in the cloud
+-workspace. `pl_corner_calibration` reads the already-produced comparison JSON,
++The real paired rows remain private on the VPS. Per the ZEN-74 update posted at
++03:38 UTC on 4 November, actual calibration completed successfully and all 72
++groups were checked. It is not missing and must not be rerun for this task.
++The following command documents the completed procedure, not a new run request.
++`pl_corner_calibration` reads the already-produced comparison JSON,
+ without CSV access, model execution, fitting or network access. Run only in a
+ separately authorized private offline job using a reviewed exact source commit:
+ 
+@@ -93,7 +96,7 @@ Before activation, fill and approve every item below. Blank/unknown means HOLD:
+ 
+ | Gate / owner | Evidence still required |
+ |---|---|
+-| Qualification / ZEN-74 | Actual fixed-bin report; independent decision; exact model and evaluation pins, existing policy, effective/expiry times. The model pin must be the canonical fingerprint of `pl_corner_capture`'s implementation map expected by `pl_product_source.freeze`, not the comparison-script hash. No allowlist write here. |
++| Qualification / ZEN-74 | Review of the completed fixed-bin report; independent decision; exact model and evaluation pins, existing policy, effective/expiry times. The model pin must be the canonical fingerprint of `pl_corner_capture`'s implementation map expected by `pl_product_source.freeze`, not the comparison-script hash. No allowlist write here. |
+ | Fixture window / ZEN-73, ZEN-75 | Authentic fresh E0 calendar bytes and receipt, exact ordered-team/provider identities, kickoffs, completeness, postponements, selected day and timezone. Latest inspected operational calendar was E1-only; prior-matchweek audit remains incomplete. No future fixture/date is invented in this packet. |
+ | Current history / ZEN-73 | Latest report says authorized Nov4 refresh on installed d5cfba7 succeeded: 90 matches through Nov2, SHA c429b75f681dc7aaec5641a23320402409530b4b01a9f147bb7e386fe508159b. This supersedes the old 302/stale finding, but freshness/completeness and receipt bindings must be rechecked for the chosen pilot day. The Oct23 research snapshots are not live inputs. |
+ | Actual runtime / ZEN-70 | Installed release and effective callers/leagues/timers, exact shared lock/budget namespace, cross-caller reservation/dedup/crash behavior and genuine acceptance. Offline PR248/planning code is not proof of installed coordination. |
+@@ -121,3 +124,24 @@ inferred from this small pilot. Independent owner records continue, hold or disa
+ Rollback means disabling only the separately approved pilot configuration through
+ the reviewed operator path, retaining evidence and leaving existing E1 services,
+ accounting and historical records intact. This document performs no such action.
++
++## Private observational study deliverable
++
++The port of draft 252 provides a disabled-by-default [bounded offline runner](EPL_RESEARCH_RUNNER.md).
++With saved inputs, it reserves exact E0 fixtures and records immutable forecasts
++and same-cohort baselines for all four lines. It observes the host clock after
++payload fsync, then appends reviewed fixture-status and regulation-final evidence.
++Read-only reconciliation reports interrupted attempts and original timestamps.
++
++Before any private run, approve the [study protocol](EPL_PRIVATE_CORNER_RESEARCH.md)
++including window, timezone, cadence, denominator, scoring and rescheduling rules.
++Supply a fresh authenticated complete E0 calendar and receipt, reviewed exact
++fixture and team mappings, five pinned history sources with current-season
++completeness through the forecast cutoff, and original status and regulation-final
++result evidence tied to those same fixtures. Separately authorize input custody
++and access, pin the single registry and authorized writer, and accept host ACLs,
++clock, filesystem durability and restart behavior. Partial writes remain held
++pending an explicit operator recovery decision. The
++[deployability review](EPL_RESEARCH_DEPLOYABILITY_REVIEW.md) details these gates.
++The qualification, request, publication and authorization gates above still apply
++to the priced pilot.
+diff --git a/docs/EPL_PRIVATE_CORNER_RESEARCH.md b/docs/EPL_PRIVATE_CORNER_RESEARCH.md
+new file mode 100644
+index 00000000..e0720617
+--- /dev/null
++++ b/docs/EPL_PRIVATE_CORNER_RESEARCH.md
+@@ -0,0 +1,127 @@
++# Private EPL corner research capture: local proposal, not a started study
++
++Owner: ZEN-74 research evidence and ZEN-75 readiness. Activation remains HOLD.
++Calibration is complete: the parent reports the ZEN-74 update at 03:38 UTC on
++4 November 2026 checked all 72 groups. No calibration rerun is needed. Retrospective
++pooled corner scores favor the model against its declared baseline, but newest-
++season intervals cross zero. BTTS remains research-only and is excluded here.
++
++## Proposed protocol, requiring separate approval
++
++Twelve fixed consecutive calendar weeks after a separately approved start, all
++eligible E0 fixtures, unchanged venue-opponent negative-binomial model and both
++teams at all four half-lines 3.5, 4.5, 5.5, 6.5. This is a practical horizon, not a
++power calculation or approved study. No start date, end date or numerical
++qualification threshold has been selected. Declare timezone/window boundaries,
++observation cadence, eligibility/exclusion rules, denominator and treatment of
++postponements before any actual capture; do not move the window after results.
++
++Freeze the model, exact input/implementation pins, paired strictly prior venue-
++frequency baseline and analysis plan before execution. Keep all lines and both
++teams; no best-line selection. No odds acquisition, recommendations, bets or ROI
++claim. Later evaluate proper scores and descriptive calibration on paired eligible
++observations, report coverage/skips and uncertainty with dependence limitations.
++Independent reviewer determines what the resulting evidence supports; this
++primitive grants no qualification and provides no statistical stopping threshold.
++
++## Minimal implementation and reuse
++
++`pl_corner_research_capture.capture` is a disabled-by-default Python primitive,
++with no CLI, scheduler, network client, results writer or publication integration.
++It accepts in-memory saved calendar/history evidence plus the existing reviewed
++calendar/mapping options and an existing private 0700 disposable store. It rejects
++caller-supplied `as_of`; computation and writes sample the actual UTC host clock.
++The caller cannot pass an existing replay artifact as a captured forecast.
++
++It calls `pl_corner_capture.prepare` for the existing full-calendar, freshness,
++identity, complete-history and whole-day model gates. The nested computation
++retains its `OFFLINE_REPLAY` label; `pl_corner_capture.capture` and its
++`prospective_capture=false` behavior are unchanged. A separate new persistence
++receipt records the timing claim, rather than relabeling that computation or
++importing an old replay. `pl_product_source.freeze` and its qualification contract
++are untouched; nothing imports or invokes publication or recommendation functions.
++
++The candidate retains the validated forecasts and readiness/skips, source/calendar/
++contract/model pins, write-start time and paired Over/Under probabilities. Half-line
++probabilities reuse `corner_line_probabilities` with the existing forecast means
++and dispersion; stable Under tails are preserved. Venue baseline frequencies use
++exactly the same complete historical observations, with the observation hash
++verified equal to the model-input hash. Same-day/future results never train either
++forecast. Four lines and both teams are frozen together without outcome fields.
++
++## What durability does and does not establish
++
++Under an exclusive nonblocking directory lock, `private_store.Store.put` writes an
++unnamed inode, fsyncs the file, links it without overwrite and fsyncs the directory.
++Only after that call succeeds does the new primitive sample the host clock and
++write a separately hashed receipt binding the candidate/request to that sample.
++
++`PAYLOAD_DURABLE_PRE_KICKOFF` means **the writer observed completion of candidate
++file and directory fsync before the earliest authenticated kickoff in the batch**.
++It is a trusted-host attestation of candidate durability. The receipt itself may
++be written/durable later; no claim says that receipt existed before kickoff.
++This is not independent timestamp witnessing, tamper-proof storage or external
++proof of time. It depends on a trustworthy host clock, filesystem fsync semantics
++and writer integrity. The owning account can rewrite files and recompute hashes;
++operational access controls and evidence custody remain separate requirements.
++No receipt timestamp may be inferred from mtimes, replay cutoff or a later retry.
++
++Equality with or crossing kickoff during candidate persistence is `LATE_EXCLUDED`;
++clock rollback detected between samples is `CLOCK_REJECTED`. Undetected host clock
++error is not solved by this code. No eligible forecasts gives explicit readiness/
++skip evidence and `NO_ELIGIBLE_FORECASTS`, not a positive capture claim. The existing
++whole-day gate remains conservative: one invalid/postponed fixture can block that
++whole batch. This must remain a visible coverage loss; the primitive does not
++silently redefine the study's all-eligible-fixtures denominator or split that gate.
++
++One supplied store holds one immutable attempt. Exact repeats return the original
++candidate/receipt without observing a new clock or recomputing. Any changed inputs,
++model/source pins, calendar kickoff or options conflict. If candidate persistence
++or receipt writing is uncertain, the caller receives `ResearchWriteUncertain` and
++must inspect the same store. Candidate without receipt remains `INCOMPLETE`; even
++if kickoff has not passed it cannot be automatically repaired/re-timestamped.
++An already complete valid receipt can be returned on retry, including after kickoff.
++
++Input corrections cannot overwrite this candidate. Outcome ingestion and corrected
++results are deliberately not implemented: a separately reviewed append-only result
++record must reference the original forecast hash, authentic fixture identity,
++result source and its own original/correction times. Postponements/rescheduling
++must preserve the initial attempt and be counted explicitly; any later separate
++attempt needs a reviewed supersession/dedup policy, never a new first-publication
++claim or deletion of the old record. No retrospective forecast backfill is allowed.
++
++## Readiness and remaining blockers
++
++This is a locally tested persistence building block, not an executable 12-week
++study. Before a study could start, separately approve and verify:
++
++- The protocol/start window, ownership, intended research-only use, analysis plan,
++  observation cadence, retention and missing/postponed/correction rules. No
++  qualification approval or allowlist exception is required or manufactured by
++  this private primitive; using the product/publication path would still require
++  its existing independently approved qualification contract.
++- Fresh authenticated E0 calendar, exact provider/team/fixture bindings and saved
++  source receipts/history accepted at actual capture time. Existing retrospective
++  or synthetic evidence does not substitute for these. Any acquisition and its
++  account budget require separate authorization; this code makes zero requests.
++- An approved private writer environment with clock-health evidence, filesystem
++  durability acceptance, private permissions, source/environment pins, and an
++  explicit acceptance of the trusted-host timing limitation (or stronger external
++  witnessing if required). No host acceptance was attempted here.
++- A small reviewed runner/inventory that binds attempts to the approved protocol,
++  enforces its fixed window/cadence, counts every scheduled fixture and maps one
++  attempt store per intended batch without cross-store duplicate capture. This
++  primitive intentionally does not choose/start a protocol or supply a runner.
++- An explicit decision on conservative whole-day exclusion, future postponed
++  fixture attempts and append-only final-result/correction reconciliation. These
++  are required before claiming complete prospective study coverage.
++
++Use synthetic inputs/disposable stores only until those gates are satisfied.
++No provider, production data, credentials, configuration, VPS, public publication,
++model tuning, qualification policy or deployment is changed by this work.
++
++Local continuation: [EPL_RESEARCH_RUNNER.md](EPL_RESEARCH_RUNNER.md) adds bounded
++single-registry coordination and reviewed append-only status/result chains. It
++addresses cross-store duplicate delivery within that registry, not study activation,
++fixed-window scheduling, cross-registry enforcement, recovery or rescheduled
++recapture policy. The approval/environment gates above remain in force.
+diff --git a/docs/EPL_RESEARCH_DEPLOYABILITY_REVIEW.md b/docs/EPL_RESEARCH_DEPLOYABILITY_REVIEW.md
+new file mode 100644
+index 00000000..cbe6c0bd
+--- /dev/null
++++ b/docs/EPL_RESEARCH_DEPLOYABILITY_REVIEW.md
+@@ -0,0 +1,111 @@
++# One bounded EPL research deployability pass
++
++Base `70673c1b12aa645dcdbad4f3c843bc761f0bdbc6`; local-only review and synthetic
++fixes. This is not deployment acceptance or permission to start a study. The
++12-week protocol remains an unapproved practical proposal, not a power calculation.
++Calibration already completed; it is not rerun. BTTS stays research-only.
++
++## Concrete fixes
++
++1. Enabled runner/evidence calls and inspection now require a `RegistryAuthority`
++   with the configured absolute canonical path, device, inode and owner. The opened
++   private descriptor is locked, then checked against those pins. A new proposed
++   path, replaced directory, symlink or wrong identity rejects instead of silently
++   resetting deduplication. Disabled calls still perform no I/O.
++2. Capture artifacts are explicitly checked against the reservation's stored
++   calendar/options/contract/source/implementation request and capture-start time.
++   Inspection uses stored pins, not the currently installed model hashes. A valid
++   receipt from another input set cannot satisfy a pending reservation.
++3. `reconcile_operation` is a bounded read-only report: no model call, wall-clock
++   sample, write, fsync, new receipt, completion repair, eligibility change or retry.
++   It recognizes exact existing artifacts and exposes original receipt timestamps.
++4. A calendar status reversal after an adverse status is explicitly shown as
++   HELD_STATUS_CONFLICT, matching the already-held result eligibility. It does not
++   remove the historical event or approve a reversal/recapture policy.
++
++The previous whole-batch duplicate handling, stable and reverse identity guards,
++whole-day rejection, current-tip correction requirement and immutable forecasts
++remain unchanged. Product qualification/publication gates and replay semantics
++are untouched.
++
++## Recovery report and failure-path review
++
++Call `reconcile_operation(registry, operation_id=..., authority=...,
++expected_transition_sha256=...)`. The optional transition pin is the one supplied
++for the attempted event; it is not an instruction to write that event.
++
++| Existing artifacts | Report / implication |
++|---|---|
++| No reservation in the inspected registry | NO_RESERVATION; does not prove no attempt occurred elsewhere. |
++| Durable intent, capture store empty | HOLD / RESERVATION_ONLY. No automatic re-execution. |
++| Candidate present, durability receipt absent | HOLD / CANDIDATE_WITHOUT_DURABILITY_RECEIPT. Never infer completion from mtime, current time or replay cutoff. |
++| Exact valid candidate/receipt, runner done absent | HOLD / VALID_CAPTURE_WITHOUT_RUNNER_COMPLETION. Original capture state/timestamps are displayed; no promotion to completed. |
++| Exact intent/candidate/receipt/done | RECORDS_PRESENT / COMPLETE_RECORDS, with original capture state. Late/clock-rejected/excluded captures stay excluded. This is not study success. |
++| Expected event already in validated chain | PRESENT, returning the original event and recording time. |
++| Expected event not in the inspected chain | ABSENT_NOT_RECONSTRUCTED; this is snapshot absence, not proof an interrupted write never happened. |
++| Malformed, mismatched, replaced or orphan artifacts | Explicit exception/blocker, never clean absence or a successful recovery. |
++
++A process restart can reuse the same configured authority and inspect the same
++artifacts. No-done attempts still prevent new captures. Completion or event write
++uncertainty is resolved only by recognizing already-present exact artifacts; any
++operator choice to adopt, append missing administrative completion, abandon or
++retry needs separate approved semantics and is not implemented here. Preserve all
++originals and reservations until that decision. Valid corrected final results
++continue to append to the reviewed current tip and cannot change probabilities.
++
++## Registry configuration versus operating-environment guarantees
++
++A future local deployment configuration can pin `RegistryAuthority(path, device,
++inode, owner)`. This code does not create or approve that configuration. An operator
++must inspect and approve its private directory identity once, then retain those
++pins across calls/restarts. Do not derive replacement pins automatically on each
++invocation. Synthetic tests construct authority values only for disposable stores.
++A filesystem restore/recreation requires reviewed rebinding; failure is intentional.
++
++These pins catch accidental path/identity drift; they do not stop the owning or
++privileged account from rewriting configuration, selecting a second independent
++registry, forging hashes/timestamps or invoking the lower-level capture primitive.
++Device/inode identifiers can be reused, and the pins do not detect deletion of
++registry contents while the directory identity stays the same. They are not a
++cryptographic namespace identity. All intended callers must share one pinned registry. Deployment must separately
++verify a single authorized entrypoint, exclusive writer/registry access, restrictive
++parent-directory and file ACLs, configuration ownership, restart behavior, clock
++health, filesystem durability and private evidence custody. No VPS/ACL/controller
++operation was performed. No production path, identity, credential or timer was
++configured. There is no claim of global deduplication against privileged bypass.
++
++## Finite rescheduling policy alternatives — none selected
++
++| Alternative requiring protocol approval | Prospective effect and limits |
++|---|---|
++| Original-attempt only; exclude adverse changes | Retain original forecast but exclude postponed/rescheduled/canceled/reversed cases from scored eligible outcomes, explicitly count exclusions. Simplest, with coverage/selection costs. Current code holds these cases rather than silently adopting this as scientific exclusion policy. |
++| Separately linked new pre-kickoff attempt | Requires authenticated status/kickoff evidence, proof the match has not begun, actual new capture durability before the new kickoff, immutable attempt linkage and predeclared choice of which attempt is scored. Never recapture after kickoff or choose the best forecast after results. This linkage/adoption policy is not implemented. |
++| Follow the original forecast to the rescheduled fixture | No new probabilities or timestamps; requires explicit reviewed fixture continuity, forecast-age/analysis rules and predeclared denominator treatment. A forecast for a different horizon may be stale. No age threshold or eligibility approval is invented. |
++
++A changed kickoff already known in the authentic input **before any reservation**
++is simply the original pinned identity for that first attempt. A change after a
++reservation/capture cannot overwrite it or create an automatic second attempt.
++If a fixture is postponed at initial preparation, existing whole-day rejection may
++exclude the entire batch. Its reservations remain in force; later status reversal
++must not silently release them. Missing/ambiguous identity is a blocker, not a
++license to infer that a new provider ID is the same fixture. Mixed duplicate/new
++batches remain wholly blocked with uncovered identities reported.
++
++## Exact remaining decisions and evidence
++
++- Choose and approve the prospective protocol/start window, timezone/cadence,
++  denominator rules and one finite rescheduling/status-reversal policy. No real
++  date, fixture identity, qualification threshold or study approval is invented.
++- Choose explicit administrative recovery semantics, if any, for exact partial
++  artifacts; the new read-only report supplies evidence for that decision only.
++- Pin and independently accept the actual private registry/configuration, writer
++  entrypoint/ACLs, filesystem and clock. Existing code/tests are not host acceptance.
++- Supply genuinely current authenticated E0 calendar, reviewed ordered-team/provider
++  bindings and history/result receipts at capture time. Already accessible posted
++  evidence establishes retrospective analysis and past history refresh, not the
++  real upcoming fixture set or current receipts. That requirement remains pending;
++  no calendar was acquired or private retained input read for this pass.
++
++No new milestone or orchestration layer is proposed. Stop this finite pass after
++its concrete tests/review; the remaining scientific/operator decisions cannot be
++resolved by more automatic capture code.
+diff --git a/docs/EPL_RESEARCH_RUNNER.md b/docs/EPL_RESEARCH_RUNNER.md
+new file mode 100644
+index 00000000..e6b04ecb
+--- /dev/null
++++ b/docs/EPL_RESEARCH_RUNNER.md
+@@ -0,0 +1,137 @@
++# Bounded private research runner and evidence reconciliation
++
++Local-only continuation of `c1d12c55595e90e2792e3e96217359719c72861d`.
++No study has started. The proposed twelve consecutive calendar weeks remain an
++unapproved practical horizon, not a power calculation. BTTS stays research-only.
++This does not add any provider/model-service call, timer, production configuration,
++publication, qualification contract or allowlist change.
++
++## Three small calls, no service
++
++`pl_corner_research_runner.run_once` is disabled unless explicitly opted in.
++Inputs are the same saved calendar, five history byte tuples and reviewed mapping
++options used by the existing capture primitive, plus an operation ID, an existing
++private registry and a separate existing empty private capture store. No caller
++clock is accepted. The unchanged capture primitive validates readiness, computes
++local model probabilities/baseline, and records its trusted-host durability receipt.
++
++`record_evidence` is also opt-in: append one reviewed calendar-status or normalized
++regulation-final result receipt for one reserved fixture. `inspect_fixture` is a
++read-only status/chain view. These are finite library calls, not an execution CLI,
++collector, study manager or scheduler. Use only synthetic/disposable inputs in the
++current authorized task.
++
++## Identity and reservation boundary
++
++All participating calls must use the **same** private 0700 registry. An exclusive
++nonblocking descriptor lock covers its bounded inventory, immutable reservation,
++capture call and completion record. A durable intent reserves every selected-day
++fixture before any forecast write. The stable identity is E0 + football-data.org +
++fixture ID, with ordered teams and original kickoff also pinned. A reverse
++ordered-teams/kickoff check rejects another provider ID claiming the same fixture.
++
++Every proposed identity is checked before a duplicate result. Exact overlap returns
++DUPLICATE and the original references; mixed overlap returns
++BLOCKED_PARTIAL_DUPLICATE with all overlaps and uncovered identities. Both block the
++whole batch, write no new capture and must be retained by the caller as coverage
++outcomes. Identity conflicts take precedence; there is no automatic partial-batch
++capture. Changed kickoff under the same fixture ID cannot create a second forecast.
++
++Same operation and identical request returns the original completion after checking
++the original capture store's inode identity and candidate/receipt hashes. Changing
++the supplied destination does not move or regenerate the original capture. Changed
++inputs under that operation ID conflict. Input/model pins and original timing are
++never rewritten. A replaced/missing store is rejected rather than silently adopted.
++
++A durable intent without completion returns INCOMPLETE; it prevents any subsequent
++new capture in that registry. No automatic capture retry, migration, deletion or
++recovery is implemented. Registry or capture writes with uncertain outcomes raise
++ResearchWriteUncertain (or propagate the underlying pre-completion failure); inspect
++the same registry/store. If the complete done record already exists, repeat delivery
++validates and returns it without a new model call. No receipt is reconstructed.
++
++Limits per call: at most 20 selected fixtures; exactly five history sources, each
++bounded by existing MAX_SOURCE_BYTES; calendar at most 2,000,000 bytes; registry at
++most 512 records, each below 256 KiB. Capacity failure is explicit, not permission
++to rotate into another registry. These technical ceilings do not establish that a
++particular twelve-week study fits; capacity and expected evidence volume must be
++reviewed with that protocol. No unbounded input stream or directory traversal is
++accepted.
++
++## Reviewed append-only evidence
++
++A transition review pin is SHA-256 of canonical `encoded()` bytes of:
++
++```
++{operation_id, fixture, candidate_sha256, kind, source_sha256, previous, reason}
++```
++
++`fixture` is the exact originally reserved normalized identity; `previous` is null
++for the first event, otherwise the exact current event hash. First-event reason is
++null; every later transition requires a nonempty reviewed reason. The pin identifies
++the reviewed transition, not source authenticity or qualification. Genuine use
++still requires separately authenticated original evidence and explicit review;
++the synthetic tests compute their own synthetic pins only.
++
++Calendar transitions reuse the strict full E0 calendar/mapping parser, with the
++original mapping contract pin. Evidence must not predate the original capture
++calendar or the prior chain evidence, and its retrieval cannot be in the future.
++Changed ordered teams/IDs or absent fixture is rejected; absence does not prove
++cancellation. Changed kickoff records RESCHEDULED; explicit calendar states record
++POSTPONED or CANCELED; otherwise status evidence remains PENDING. Original forecast
++identity and probabilities do not change.
++
++Results reuse **only** `pl_product_source._result_source`, its pure normalized receipt
++validator. No product freeze, qualification, projection, publication or result-writer
++function is called. The existing receipt schema binds exact original fixture,
++FINISHED/REGULATION status, completion/retrieval times, provider/source hash and
++paired goals/corners statistics. Missing corner counts give PENDING. Valid complete
++counts give FINAL only when capture had a valid pre-kickoff payload-durability
++attestation and no postponed/canceled/rescheduled history. Late or rejected captures
++are EXCLUDED_CAPTURE. A conflicting status history yields HELD_STATUS_CONFLICT,
++even if a final result arrives; it is retained but not silently treated as eligible.
++
++Corrections append to the current reviewed tip with their own original source and
++recording times. Stale tips/forks conflict. Repeated identical transition delivery,
++including after an uncertain event write, returns the existing event unchanged;
++it does not retimestamp it. A different receipt needs a new reviewed transition.
++Original forecast bytes and all earlier events remain untouched. No result grading,
++ROI, profitability or qualification is produced; FINAL means validated result counts
++are available for later research analysis, not that a study has passed.
++
++Missing result evidence is MISSING_RESULT. Missing capture completion is INCOMPLETE.
++The private inspection view exposes full event history, capture state and candidate
++hash, so current status does not erase an earlier final, missing or conflicting state.
++Original source bytes must remain independently retained by the operator; calendar
++events store their exact source/bundle hashes and normalized binding, not a new
++claim of external authenticity. Result receipts retain their normalized source data.
++
++## Deliberately retained limits and decisions
++
++- Existing whole-day rejection remains unchanged. Postponed/invalid fixtures can
++  block all forecasts that day; mixed duplicate batches are also wholly blocked.
++  Count every skipped/uncovered fixture explicitly; no claim of complete study
++  coverage follows from a successful library call.
++- Cross-store protection applies within the one authoritative registry, not across
++  independently chosen registries or direct calls to the lower-level primitive.
++  The future approved caller must enforce that namespace and access boundary.
++- No rescheduled recapture, status-reversal eligibility policy, or automatic pending
++  intent recovery is invented. Histories containing postponement/cancellation/
++  reschedule remain held. A reviewed decision is required before a different policy
++  or subsequent forecast attempt could be implemented.
++- The research payload durability claim retains its trusted-host-clock/filesystem
++  limitations. Receipt durability may be later; no independent timestamp proof is
++  added. Host acceptance and raw-source authenticity were not tested here.
++- An approved start/end window, timezone, cadence, denominator/analysis rules,
++  environment/permissions/clock, source acquisition authorization and evidence
++  custody are still required. No study window or schedule is selected/enforced by
++  these primitives. The earlier calibration is complete and is not rerun here.
++
++The existing replay semantics and every production qualification/publication gate
++remain unchanged. This local implementation is a review artifact only.
++
++The subsequent [bounded deployability review](EPL_RESEARCH_DEPLOYABILITY_REVIEW.md)
++requires pinned `RegistryAuthority` configuration for enabled calls and inspection,
++and adds read-only `reconcile_operation`. Its artifact recognition does not clear
++pending intents or change study eligibility. Authority is operator-configured;
++never automatically enroll a replacement directory on restart.
+diff --git a/src/modelfc/pl_corner_research_capture.py b/src/modelfc/pl_corner_research_capture.py
+new file mode 100644
+index 00000000..f2231528
+--- /dev/null
++++ b/src/modelfc/pl_corner_research_capture.py
+@@ -0,0 +1,144 @@
++"""Disabled private research persistence primitive; no study runner or publication."""
++from dataclasses import asdict
++from datetime import date, datetime, timezone
++import fcntl
++import hashlib
++from pathlib import Path
++
++from modelfc import pl_corner_capture
++from modelfc.acquisition_planner import utc
++from modelfc.acquisition_storage import private_store, encoded, fingerprint
++from modelfc.corner_forecasts import corner_line_probabilities
++from modelfc.history_coverage import validated_sources, timestamp
++from modelfc.matches import TeamCornerObservation
++
++VERSION = 'pl-private-corner-research-v1'
++CANDIDATE = 'research-' + fingerprint(VERSION.encode()) + '.json'
++RECEIPT = 'durability-' + fingerprint(VERSION.encode()) + '.json'
++LINES = (3.5, 4.5, 5.5, 6.5)
++SEMANTICS = 'TRUSTED_HOST_POST_PAYLOAD_FSYNC_OBSERVATION_NOT_RECEIPT_DURABILITY'
++
++
++class ResearchWriteUncertain(OSError):
++    """Inspect the same store; never recreate an earlier durability observation."""
++
++
++def now():
++    return datetime.now(timezone.utc)
++
++
++def _require(ok):
++    if not ok:
++        raise ValueError('RESEARCH_CAPTURE_REJECTED')
++
++
++def _pins():
++    root=Path(__file__).parent
++    return {**pl_corner_capture._implementation(), **{name:hashlib.sha256((root/name).read_bytes()).hexdigest()
++        for name in ('pl_corner_research_capture.py','acquisition_storage.py','ledger_storage.py')}}
++
++
++def _baseline(sources, options, started, computed):
++    day = date.fromisoformat(computed['history_before_exclusive'])
++    year = options['season_year']
++    records,_=validated_sources('E0',sources,before=day,observed_at=started,enforce_seasons=True,
++                                validation_scope='GOALS_CORNERS')
++    observations=[TeamCornerObservation(r.match_date,r.team,r.opponent,r.venue,r.corners_for,r.corners_against)
++        for r in records if r.match_date<day and f'{year-4}/'<=r.season<=f'{year}/{year+1}'
++        and r.corners_for is not None and r.corners_against is not None]
++    _require(fingerprint(encoded(pl_corner_capture._json_value([asdict(r) for r in observations])))
++             ==computed['model_input_sha256'])
++    result={}
++    for venue in ('home','away'):
++        prior=[r for r in observations if r.venue.value==venue]
++        _require(bool(prior))
++        result[venue]={'history_count':len(prior),'lines':[
++            {'line':line,'over':sum(r.corners_for>line for r in prior)/len(prior),
++             'under':sum(r.corners_for<line for r in prior)/len(prior)} for line in LINES]}
++    pairs=[]
++    for forecast in computed['forecasts']:
++        for venue in ('home','away'):
++            prediction=forecast['prediction']
++            for reference in result[venue]['lines']:
++                model=corner_line_probabilities(prediction[venue]['expected_corners'],reference['line'],
++                                                prediction['dispersion_size'])
++                pairs.append({'fixture_id':forecast['identity']['fixture_id'],'venue':venue,
++                    'line':reference['line'],'model_over':model.over,'model_under':model.under,
++                    'baseline_over':reference['over'],'baseline_under':reference['under']})
++    return result,pairs
++
++
++def _state(candidate, at):
++    forecasts=candidate['computation']['forecasts']
++    deadline=min((timestamp(f['identity']['kickoff']) for f in forecasts),default=None)
++    state=('CLOCK_REJECTED' if at<timestamp(candidate['write_started_at']) else
++           'NO_ELIGIBLE_FORECASTS' if not forecasts else
++           'PAYLOAD_DURABLE_PRE_KICKOFF' if at<deadline else 'LATE_EXCLUDED')
++    return state,deadline.isoformat() if deadline else None
++
++
++def _result(candidate, receipt, write_state):
++    if receipt is None:
++        return {'state':'INCOMPLETE','write_state':write_state,'candidate':candidate,
++                'research_only':True,'publication_allowed':False,
++                'reason':'NO_DURABILITY_RECEIPT_DO_NOT_RECONSTRUCT'}
++    _require(set(receipt)=={'candidate_sha256','request_sha256','write_started_at',
++        'payload_durability_observed_at','earliest_kickoff','state','semantics'})
++    _require(receipt['candidate_sha256']==fingerprint(encoded(candidate))
++             and receipt['request_sha256']==candidate['request_sha256']
++             and receipt['write_started_at']==candidate['write_started_at'])
++    expected,deadline=_state(candidate,timestamp(receipt['payload_durability_observed_at']))
++    _require(receipt['state']==expected and receipt['earliest_kickoff']==deadline and receipt['semantics']==SEMANTICS)
++    return {'state':expected,'write_state':write_state,'candidate':candidate,'receipt':receipt,
++            'research_only':True,'publication_allowed':False}
++
++
++def capture(store_dir, raw, *, enabled=False, sources=(), **options):
++    """One immutable batch per private store; actual clock, no imported replay.
++
++    Candidate file+directory fsync completes before the clock observation. The
++    later immutable receipt attests *candidate* durability, not its own completion
++    before kickoff. No receipt after an interrupted attempt is reconstructed.
++    """
++    if enabled is not True:
++        return {'state':'DISABLED','research_only':True,'publication_allowed':False,'provider_requests':0}
++    _require('as_of' not in options)
++    sources=tuple(sources)
++    _require(raw is None or type(raw) is bytes)
++    request={'version':VERSION,'calendar_sha256':fingerprint(raw) if raw is not None else None,
++        'options':pl_corner_capture._json_value({k:v for k,v in options.items() if k!='contract_raw'}),
++        'contract_sha256':fingerprint(options['contract_raw']),
++        'sources':[(name,fingerprint(data),pin,retrieved.isoformat() if retrieved else None)
++                   for name,data,pin,retrieved in sources], 'implementation_sha256':_pins()}
++    request=pl_corner_capture._json_value(request)
++    request_sha=fingerprint(encoded(request))
++    with private_store(store_dir) as store:
++        fcntl.flock(store.fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
++        old=store.get(CANDIDATE);receipt=store.get(RECEIPT)
++        if old is not None:
++            _require(old['request_sha256']==request_sha and old['request']==request)
++            return _result(old,receipt,'EXISTING')
++        _require(receipt is None)
++        started=utc(now())
++        # Pure preparation retains OFFLINE_REPLAY. Only the separate persistence
++        # observation, never an existing replay artifact, supplies timing.
++        computed=pl_corner_capture.prepare(raw,sources=sources,enabled=True,as_of=started,**options)
++        baseline,pairs=_baseline(sources,options,started,computed) if computed['forecasts'] else ({},[])
++        writing=utc(now())
++        _require(started<=writing)
++        candidate={'version':VERSION,'request':request,'request_sha256':request_sha,
++            'computation_started_at':started.isoformat(),'write_started_at':writing.isoformat(),
++            'computation':computed,'prior_venue_baseline':baseline,'paired_probabilities':pairs,
++            'research_only':True,'qualification':'NOT_ASSESSED','provider_requests':0,
++            'publication_allowed':False,'live_activation':False}
++        try:
++            store.put(CANDIDATE,candidate)
++            durable=utc(now())
++            state,deadline=_state(candidate,durable)
++            receipt={'candidate_sha256':fingerprint(encoded(candidate)),'request_sha256':request_sha,
++                'write_started_at':writing.isoformat(),'payload_durability_observed_at':durable.isoformat(),
++                'earliest_kickoff':deadline,'state':state,'semantics':SEMANTICS}
++            store.put(RECEIPT,receipt)
++        except OSError:
++            raise ResearchWriteUncertain('RESEARCH_WRITE_OUTCOME_UNCERTAIN_INSPECT_SAME_STORE') from None
++        return _result(candidate,receipt,'CREATED')
+diff --git a/src/modelfc/pl_corner_research_runner.py b/src/modelfc/pl_corner_research_runner.py
+new file mode 100644
+index 00000000..ea723611
+--- /dev/null
++++ b/src/modelfc/pl_corner_research_runner.py
+@@ -0,0 +1,322 @@
++"""Finite, disabled private research coordination; no collector, timer or publisher."""
++from contextlib import contextmanager
++from dataclasses import dataclass
++from copy import deepcopy
++from datetime import datetime, timezone
++import fcntl
++import os
++from pathlib import Path
++import re
++
++from modelfc import pl_corner_research_capture as capture
++from modelfc.acquisition_storage import private_store, encoded, fingerprint, read_file
++from modelfc.history_coverage import MAX_SOURCE_BYTES, timestamp
++from modelfc.pl_calendar import parse_calendar
++
++MAX_RECORDS = 512
++MAX_RECORD_BYTES = 262144
++MAX_FIXTURES = 20
++
++
++@dataclass(frozen=True)
++class RegistryAuthority:
++    """Operator-configured identity, not self-enrollment or proof of approval."""
++    path: str
++    device: int
++    inode: int
++    owner: int
++
++
++@contextmanager
++def _registry(path, authority):
++    require(type(authority) is RegistryAuthority, 'RESEARCH_REGISTRY_AUTHORITY_REQUIRED')
++    require(type(authority.path) is str and Path(authority.path).is_absolute()
++            and str(Path(path))==authority.path, 'RESEARCH_REGISTRY_PATH_MISMATCH')
++    require(all(type(v) is int for v in (authority.device,authority.inode,authority.owner)))
++    with private_store(path) as store:
++        fcntl.flock(store.fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
++        info=os.fstat(store.fd)
++        require((info.st_dev,info.st_ino,info.st_uid)==(authority.device,authority.inode,authority.owner),
++                'RESEARCH_REGISTRY_IDENTITY_MISMATCH')
++        yield store
++
++
++def now():
++    return datetime.now(timezone.utc)
++
++
++def require(ok, reason='RESEARCH_RUNNER_REJECTED'):
++    if not ok: raise ValueError(reason)
++
++
++def _name(kind, key):
++    return kind+'-'+fingerprint(key.encode())+'.json'
++
++
++def _inventory(store):
++    rows={}
++    with os.scandir(store.fd) as entries:
++        for entry in entries:
++            require(len(rows)<MAX_RECORDS and re.fullmatch(r'(intent|done|event)-[0-9a-f]{64}\.json',entry.name),
++                    'RESEARCH_REGISTRY_CAPACITY_OR_CONTENT')
++            read_file(store.fd,entry.name,MAX_RECORD_BYTES,owner=os.geteuid(),mode=0o600)
++            rows[entry.name]=store.get(entry.name)
++    return rows
++
++
++def _put(store, name, row):
++    require(len(encoded(row))<MAX_RECORD_BYTES-256,'RESEARCH_RECORD_TOO_LARGE')
++    try: store.put(name,row)
++    except OSError: raise capture.ResearchWriteUncertain('RESEARCH_REGISTRY_WRITE_UNCERTAIN') from None
++
++
++def _calendar(raw, options):
++    require(type(raw) is bytes and len(raw)<=2_000_000 and fingerprint(raw)==options['bundle_sha256'])
++    return parse_calendar(raw,**{k:options[k] for k in
++        ('contract_raw','reviewed_contract_sha256','competition','season_year')})
++
++
++def _identity(match):
++    return dict(competition='E0',provider='football-data.org',provider_fixture_id=str(match.fixture_id),
++                home_team=match.home,away_team=match.away,kickoff_utc=match.kickoff.isoformat())
++
++
++def _key(identity):
++    return (identity['competition'],identity['provider'],identity['provider_fixture_id'])
++
++
++def _capture_artifacts(intent):
++    with private_store(intent['capture_store']) as store:
++        fcntl.flock(store.fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
++        info=os.fstat(store.fd)
++        require([info.st_dev,info.st_ino]==intent['store_identity'],'RESEARCH_STORE_REPLACED')
++        candidate=store.get(capture.CANDIDATE);receipt=store.get(capture.RECEIPT)
++        if candidate is None:
++            require(receipt is None,'RESEARCH_ORPHAN_DURABILITY_RECEIPT')
++            return None,None
++        request=intent['request']
++        expected=dict(version=capture.VERSION,calendar_sha256=request['calendar'],options=request['options'],
++            contract_sha256=request['contract'],sources=request['sources'],
++            implementation_sha256=request['capture_implementation'])
++        require(candidate['request']==expected and candidate['request_sha256']==fingerprint(encoded(expected)),
++                'RESEARCH_CAPTURE_INTENT_MISMATCH')
++        require(timestamp(candidate['computation_started_at'])>=timestamp(intent['recorded_at']),
++                'RESEARCH_CAPTURE_CLOCK_REJECTED')
++        capture._result(candidate,receipt,'EXISTING')
++        return candidate,receipt
++
++
++def _capture_result(intent, done):
++    require(done['intent_sha256']==fingerprint(encoded(intent)))
++    candidate,receipt=_capture_artifacts(intent)
++    require(candidate is not None and receipt is not None,'RESEARCH_CAPTURE_INCOMPLETE')
++    result=capture._result(candidate,receipt,'EXISTING')
++    require(fingerprint(encoded(candidate))==done['candidate_sha256'] and result['state']==done['capture_state'])
++    return result
++
++
++def run_once(registry, store_dir, raw, *, operation_id, authority=None, enabled=False, sources=(), **options):
++    """Reserve fixture identities globally in this registry before any capture.
++
++    Every participating caller must use this one registry. Different registries
++    are not coordinated. Pending intent blocks all further captures, not evidence
++    inspection. No rescheduled or uncertain attempt is automatically regenerated.
++    """
++    if enabled is not True:return {'state':'DISABLED','provider_requests':0}
++    require(type(operation_id) is str and re.fullmatch('[A-Za-z0-9_-]{1,80}',operation_id))
++    require(set(options)=={'contract_raw','reviewed_contract_sha256','competition','season_year',
++                           'selected_day','bundle_sha256'})
++    require(type(sources) in (list,tuple) and len(sources)==5
++            and all(type(s) in (list,tuple) and len(s)==4 for s in sources),'RESEARCH_FINITE_SOURCES_REQUIRED')
++    sources=tuple(tuple(s) for s in sources);options=deepcopy(options)
++    require(len(sources)==5 and all(type(s[1]) is bytes and len(s[1])<=MAX_SOURCE_BYTES for s in sources))
++    calendar=_calendar(raw,options)
++    fixtures=[_identity(m) for m in calendar.matches if m.day==options['selected_day']]
++    require(len(fixtures)<=MAX_FIXTURES)
++    request=capture.pl_corner_capture._json_value(dict(calendar=fingerprint(raw),
++        options={k:v for k,v in options.items() if k!='contract_raw'},contract=fingerprint(options['contract_raw']),
++        sources=[(n,fingerprint(b),p,t.isoformat() if t else None) for n,b,p,t in sources],
++        capture_implementation=capture._pins(),runner_sha256=fingerprint(Path(__file__).read_bytes())))
++    request_pin=fingerprint(encoded(request));intent_name=_name('intent',operation_id);done_name=_name('done',operation_id)
++    with _registry(registry,authority) as store:
++        rows=_inventory(store);old=rows.get(intent_name);done=rows.get(done_name)
++        if old is not None:
++            require(old['request']==request and old['request_sha256']==request_pin,'RESEARCH_OPERATION_CONFLICT')
++            if done is None:return {'state':'INCOMPLETE','operation_id':operation_id,'reason':'INSPECT_NO_AUTOMATIC_RETRY'}
++            result=_capture_result(old,done)
++            return dict(state='EXISTING',operation_id=operation_id,capture_state=result['state'],candidate_sha256=done['candidate_sha256'])
++        require(done is None)
++        intents=[r for n,r in rows.items() if n.startswith('intent-')]
++        require(all(_name('done',r['operation_id']) in rows for r in intents),'RESEARCH_RECOVERY_REQUIRED')
++        overlaps=[]
++        for intent in intents:
++            for original in intent['fixtures']:
++                for target in fixtures:
++                    if _key(original)==_key(target):
++                        require(original==target,'RESEARCH_FIXTURE_IDENTITY_CONFLICT')
++                        overlaps.append(dict(original_operation_id=intent['operation_id'],fixture=original))
++                        continue
++                    require((original['home_team'],original['away_team'],original['kickoff_utc'])!=
++                            (target['home_team'],target['away_team'],target['kickoff_utc']), 'RESEARCH_REVERSE_IDENTITY_CONFLICT')
++        if overlaps:
++            covered={_key(r['fixture']) for r in overlaps}
++            uncovered=[f for f in fixtures if _key(f) not in covered]
++            return dict(state='BLOCKED_PARTIAL_DUPLICATE' if uncovered else 'DUPLICATE',
++                        overlaps=overlaps,uncovered=uncovered,whole_batch_blocked=True)
++        require(len(rows)<=MAX_RECORDS-2,'RESEARCH_REGISTRY_CAPACITY')
++        with private_store(store_dir) as destination:
++            info=os.fstat(destination.fd);root=os.fstat(store.fd)
++            require((info.st_dev,info.st_ino)!=(root.st_dev,root.st_ino))
++            require(destination.get(capture.CANDIDATE) is None and destination.get(capture.RECEIPT) is None,
++                    'RESEARCH_DESTINATION_ALREADY_USED')
++        intent=dict(operation_id=operation_id,request=request,request_sha256=request_pin,fixtures=fixtures,
++            capture_store=str(Path(store_dir)),store_identity=[info.st_dev,info.st_ino],recorded_at=now().isoformat())
++        _put(store,intent_name,intent)
++        result=capture.capture(store_dir,raw,enabled=True,sources=sources,**options)
++        require(result['state']!='INCOMPLETE' and result['write_state']=='CREATED','RESEARCH_CAPTURE_INCOMPLETE')
++        require(timestamp(result['candidate']['computation_started_at'])>=timestamp(intent['recorded_at']),
++                'RESEARCH_CAPTURE_CLOCK_REJECTED')
++        done=dict(intent_sha256=fingerprint(encoded(intent)),candidate_sha256=fingerprint(encoded(result['candidate'])),
++                  capture_state=result['state'])
++        _capture_result(intent,done)
++        _put(store,done_name,done)
++        return dict(state='RECORDED',operation_id=operation_id,**done)
++
++
++def _chain(rows, operation_id, fixture_id):
++    events=[r for n,r in rows.items() if n.startswith('event-') and
++            r['operation_id']==operation_id and r['fixture_id']==fixture_id]
++    chain=[];tip=None
++    while events:
++        children=[e for e in events if e['transition']['previous']==tip]
++        require(len(children)==1,'RESEARCH_EVENT_CHAIN_CONFLICT')
++        event=children[0]
++        require(event['event_sha256']==fingerprint(encoded({k:v for k,v in event.items() if k!='event_sha256'})))
++        require(event['reviewed_transition_sha256']==fingerprint(encoded(event['transition'])))
++        if chain:require(timestamp(event['recorded_at'])>=timestamp(chain[-1]['recorded_at']))
++        chain.append(event);events.remove(event);tip=event['event_sha256']
++    return chain
++
++
++def record_evidence(registry, *, operation_id, fixture_id, raw, source_sha256, kind,
++                    reviewed_transition_sha256, previous=None, reason=None, calendar_options=None, authority=None, enabled=False):
++    """Append a reviewed status/result transition; never update frozen probabilities.
++
++    Review pin identifies canonical transition bytes (not provider authenticity or
++    qualification). Caller must establish original evidence authenticity separately.
++    No missing result can be converted to a successful outcome.
++    """
++    if enabled is not True:return {'state':'DISABLED','provider_requests':0}
++    require(type(raw) is bytes and 0<len(raw)<=2_000_000 and fingerprint(raw)==source_sha256)
++    require(kind in ('calendar','result') and type(fixture_id) is str)
++    with _registry(registry,authority) as store:
++        rows=_inventory(store);intent=rows.get(_name('intent',operation_id));done=rows.get(_name('done',operation_id))
++        require(intent is not None and done is not None,'RESEARCH_CAPTURE_INCOMPLETE')
++        result=_capture_result(intent,done)
++        matches=[i for i in intent['fixtures'] if i['provider_fixture_id']==fixture_id]
++        require(len(matches)==1,'RESEARCH_UNKNOWN_FIXTURE');identity=matches[0]
++        transition=dict(operation_id=operation_id,fixture=identity,candidate_sha256=done['candidate_sha256'],
++                        kind=kind,source_sha256=source_sha256,previous=previous,reason=reason)
++        require(fingerprint(encoded(transition))==reviewed_transition_sha256,'RESEARCH_TRANSITION_NOT_REVIEWED')
++        chain=_chain(rows,operation_id,fixture_id)
++        for event in chain:
++            if event['transition']==transition:return event
++        require(previous==(chain[-1]['event_sha256'] if chain else None),'RESEARCH_STALE_CHAIN_TIP')
++        require((not chain and reason is None) or (chain and type(reason) is str and 0<len(reason.strip())<=2000))
++        observed=now()
++        require(observed>=timestamp(result['candidate']['write_started_at']),'RESEARCH_CLOCK_REJECTED')
++        if chain:require(observed>=timestamp(chain[-1]['recorded_at']),'RESEARCH_CLOCK_REJECTED')
++        if kind=='calendar':
++            require(calendar_options is not None and calendar_options['reviewed_contract_sha256']==intent['request']['contract'])
++            options={**calendar_options,'bundle_sha256':source_sha256}
++            calendar=_calendar(raw,options)
++            original_retrieved=timestamp(result['candidate']['computation']['readiness']['calendar']['retrieved_at'])
++            require(original_retrieved<=calendar.retrieved_at<=observed,'RESEARCH_STALE_STATUS_EVIDENCE')
++            matched=[m for m in calendar.matches if str(m.fixture_id)==fixture_id]
++            require(len(matched)==1,'RESEARCH_MISSING_FIXTURE')
++            m=matched[0];updated=_identity(m)
++            require(all(updated[k]==identity[k] for k in identity if k!='kickoff_utc'),'RESEARCH_FIXTURE_IDENTITY_CONFLICT')
++            evidence=dict(bundle_sha256=source_sha256,source_sha256=calendar.source_sha256,
++                          retrieved_at=calendar.retrieved_at.isoformat(),fixture=updated,status=m.status)
++            state=('RESCHEDULED' if updated['kickoff_utc']!=identity['kickoff_utc'] else
++                   'CANCELED' if m.status=='CANCELLED' else 'POSTPONED' if m.status=='POSTPONED' else 'PENDING')
++        else:
++            # Pure existing normalized receipt validator only; never call its
++            # qualification, writer, projection or publication functions.
++            from modelfc.pl_product_source import _result_source
++            evidence=_result_source(raw,source_sha256,identity,observed)
++            state='PENDING' if evidence['home_corners'] is None else 'FINAL'
++            if result['state']!='PAYLOAD_DURABLE_PRE_KICKOFF':state='EXCLUDED_CAPTURE'
++            if any(e['state'] in ('RESCHEDULED','POSTPONED','CANCELED') for e in chain):state='HELD_STATUS_CONFLICT'
++        if state=='PENDING' and any(e['state'] in ('RESCHEDULED','POSTPONED','CANCELED') for e in chain):
++            state='HELD_STATUS_CONFLICT'
++        if chain:require(timestamp(evidence['retrieved_at'])>=timestamp(chain[-1]['evidence']['retrieved_at']),
++                         'RESEARCH_EVIDENCE_TIME_REGRESSION')
++        require(len(rows)<MAX_RECORDS,'RESEARCH_REGISTRY_CAPACITY')
++        event=dict(operation_id=operation_id,fixture_id=fixture_id,transition=transition,
++                   recorded_at=observed.isoformat(),evidence=evidence,state=state,
++                   reviewed_transition_sha256=reviewed_transition_sha256,
++                   implementation_sha256={n:fingerprint((Path(__file__).parent/n).read_bytes())
++                      for n in ('pl_corner_research_runner.py','pl_product_source.py','pl_calendar.py')})
++        event['event_sha256']=fingerprint(encoded(event))
++        _put(store,_name('event',event['event_sha256']),event)
++        return event
++
++
++def inspect_fixture(registry, *, operation_id, fixture_id, authority=None):
++    """Read-only bounded status; no outcome when evidence is absent or incomplete."""
++    with _registry(registry,authority) as store:
++        rows=_inventory(store);intent=rows.get(_name('intent',operation_id));done=rows.get(_name('done',operation_id))
++        require(intent is not None and any(i['provider_fixture_id']==fixture_id for i in intent['fixtures']))
++        if done is None:return {'state':'INCOMPLETE','events':[]}
++        result=_capture_result(intent,done);chain=_chain(rows,operation_id,fixture_id)
++        return {'state':chain[-1]['state'] if chain else 'MISSING_RESULT','capture_state':result['state'],
++                'events':chain,'candidate_sha256':done['candidate_sha256'],'research_only':True,'publication_allowed':False}
++
++
++def reconcile_operation(registry, *, operation_id, authority=None, expected_transition_sha256=None):
++    """Read-only artifact recognition. HOLD never clears intent or grants eligibility.
++
++    No clock sample, model call, timestamp reconstruction, write, fsync or retry.
++    Integrity/path errors propagate as blockers rather than looking like absence.
++    """
++    require(type(operation_id) is str and re.fullmatch('[A-Za-z0-9_-]{1,80}',operation_id))
++    require(expected_transition_sha256 is None or type(expected_transition_sha256) is str
++            and re.fullmatch('[0-9a-f]{64}',expected_transition_sha256))
++    with _registry(registry,authority) as store:
++        rows=_inventory(store);intent=rows.get(_name('intent',operation_id));done=rows.get(_name('done',operation_id))
++        if intent is None:
++            require(done is None and not any(n.startswith('event-') and r['operation_id']==operation_id
++                    for n,r in rows.items()),'RESEARCH_ORPHAN_RECORD')
++            return {'state':'NO_RESERVATION','operation_id':operation_id,'eligibility_reassessed':False,'writes':0}
++        require(intent['operation_id']==operation_id and intent['request_sha256']==fingerprint(encoded(intent['request'])))
++        candidate,receipt=_capture_artifacts(intent)
++        if done is not None:
++            result=_capture_result(intent,done);artifact='COMPLETE_RECORDS'
++        elif receipt is not None:
++            result=capture._result(candidate,receipt,'EXISTING');artifact='VALID_CAPTURE_WITHOUT_RUNNER_COMPLETION'
++        else:
++            result=None;artifact='CANDIDATE_WITHOUT_DURABILITY_RECEIPT' if candidate is not None else 'RESERVATION_ONLY'
++        events=[]
++        for fixture in intent['fixtures']:
++            events.extend(_chain(rows,operation_id,fixture['provider_fixture_id']))
++        all_events=[r for n,r in rows.items() if n.startswith('event-') and r['operation_id']==operation_id]
++        require(len(events)==len(all_events),'RESEARCH_ORPHAN_EVENT')
++        require(not events or done is not None,'RESEARCH_EVENT_WITHOUT_COMPLETION')
++        for event in events:
++            transition=event['transition']
++            require(transition['operation_id']==operation_id and transition['fixture'] in intent['fixtures']
++                    and transition['fixture']['provider_fixture_id']==event['fixture_id']
++                    and transition['candidate_sha256']==done['candidate_sha256'],'RESEARCH_EVENT_BINDING_CONFLICT')
++        matched=[e for e in events if e['reviewed_transition_sha256']==expected_transition_sha256]
++        require(len(matched)<=1,'RESEARCH_EVENT_CHAIN_CONFLICT')
++        return {'state':'RECORDS_PRESENT' if done else 'HOLD','artifact_state':artifact,
++            'operation_id':operation_id,'request_sha256':intent['request_sha256'],
++            'intent_recorded_at':intent['recorded_at'],
++            'capture_state':result['state'] if result else None,
++            'candidate_sha256':fingerprint(encoded(candidate)) if candidate else None,
++            'durability_receipt':receipt,'expected_event':matched[0] if matched else None,
++            'expected_event_state':('PRESENT' if matched else 'ABSENT_NOT_RECONSTRUCTED')
++                if expected_transition_sha256 else 'NOT_REQUESTED',
++            'event_count':len(events),'eligibility_reassessed':False,'writes':0,
++            'next_action':'REVIEW_ONLY_NO_AUTOMATIC_RECOVERY','research_only':True,'publication_allowed':False}
+diff --git a/tests/test_pl_corner_research_capture.py b/tests/test_pl_corner_research_capture.py
+new file mode 100644
+index 00000000..4b6fcc4d
+--- /dev/null
++++ b/tests/test_pl_corner_research_capture.py
+@@ -0,0 +1,183 @@
++"""Synthetic clocks and disposable private stores; no prospective study started."""
++from concurrent.futures import ThreadPoolExecutor
++from datetime import timedelta
++from pathlib import Path
++import tempfile
++import threading
++import unittest
++from unittest.mock import patch
++
++from modelfc.acquisition_storage import Store, private_store
++from modelfc import pl_corner_research_capture as research
++from tests import test_pl_history_readiness as fixture
++from tests.test_pl_calendar import NOW
++
++
++class ResearchCaptureTests(unittest.TestCase):
++    def setUp(self):
++        self.data=fixture.PLHistoryTests();self.data.setUp()
++        self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
++        self.store=Path(self.temp.name)
++
++    def run_capture(self, path=None, **changes):
++        raw,options=self.data.options();options.pop('as_of')
++        options.update(changes)
++        return research.capture(path or self.store,raw,enabled=True,sources=self.data.sources,**options)
++
++    def snapshot(self):
++        return {p.name:p.read_bytes() for p in self.store.iterdir()}
++
++    def test_disabled_and_no_caller_clock(self):
++        with patch.object(research,'private_store',side_effect=AssertionError('store')):
++            self.assertEqual(research.capture('/missing',None)['state'],'DISABLED')
++        with self.assertRaises(ValueError):self.run_capture(as_of=NOW)
++        self.assertEqual(self.snapshot(),{})
++
++    def test_actual_write_observation_pairs_and_repeat_after_kickoff(self):
++        with patch.object(research,'now',side_effect=[NOW,NOW+timedelta(seconds=1),NOW+timedelta(seconds=2)]), \
++             patch('socket.socket',side_effect=AssertionError('network')):
++            first=self.run_capture()
++        c=first['candidate'];before=self.snapshot()
++        self.assertEqual(first['state'],'PAYLOAD_DURABLE_PRE_KICKOFF')
++        self.assertEqual(c['computation']['mode'],'OFFLINE_REPLAY')
++        self.assertEqual(c['qualification'],'NOT_ASSESSED')
++        self.assertFalse(first['publication_allowed'])
++        self.assertEqual(c['write_started_at'],(NOW+timedelta(seconds=1)).isoformat())
++        self.assertEqual(first['receipt']['payload_durability_observed_at'],(NOW+timedelta(seconds=2)).isoformat())
++        self.assertEqual(len(c['paired_probabilities']),8*2*4)
++        for r in c['paired_probabilities']:
++            self.assertEqual(r['baseline_over'],float(r['venue']=='home' and r['line']<5))
++            self.assertAlmostEqual(r['model_over']+r['model_under'],1)
++        with patch.object(research,'now',side_effect=AssertionError('repeat cannot observe time')), \
++             patch.object(research.pl_corner_capture,'prepare',side_effect=AssertionError('repeat cannot recompute')):
++            again=self.run_capture()
++        self.assertEqual(again['receipt'],first['receipt']);self.assertEqual(before,self.snapshot())
++        self.assertEqual(again['write_state'],'EXISTING')
++
++    def test_next_day_baseline_uses_the_model_history_cutoff(self):
++        for match in self.data.payload['matches'][:8]:
++            match['utcDate'] = '2026-10-18T12:00:00Z'
++        self.data.payload['matches'][8]['utcDate'] = '2026-10-17T19:30:00Z'
++        self.data.replace_current(lambda data: data+b'E0,17/10/2026,Other Home,Other Away,1,0,H,99,99\n')
++        with patch.object(research, 'now', return_value=NOW):
++            result = self.run_capture(next_day=True, selected_day=NOW.date()+timedelta(days=1))
++        self.assertEqual(result['state'], 'PAYLOAD_DURABLE_PRE_KICKOFF')
++        candidate = result['candidate']
++        self.assertEqual(candidate['computation']['history_before_exclusive'], NOW.date().isoformat())
++        self.assertEqual(len(candidate['paired_probabilities']), 8*2*4)
++        for pair in candidate['paired_probabilities']:
++            self.assertEqual(pair['baseline_over'], float(pair['venue']=='home' and pair['line']<5))
++
++    def test_kickoff_crossing_and_equal_excluded(self):
++        for delta in (timedelta(hours=4),timedelta(hours=4,seconds=1)):
++            with tempfile.TemporaryDirectory() as p,patch.object(research,'now',side_effect=[NOW,NOW,NOW+delta]):
++                r=self.run_capture(Path(p))
++            self.assertEqual(r['state'],'LATE_EXCLUDED')
++
++    def test_clock_rollback_excluded_or_rejected(self):
++        with patch.object(research,'now',side_effect=[NOW,NOW,NOW-timedelta(seconds=1)]):
++            self.assertEqual(self.run_capture()['state'],'CLOCK_REJECTED')
++        with tempfile.TemporaryDirectory() as p,patch.object(research,'now',side_effect=[NOW,NOW-timedelta(seconds=1)]):
++            with self.assertRaises(ValueError):self.run_capture(Path(p))
++            self.assertEqual(list(Path(p).iterdir()),[])
++
++    def test_directory_fsync_failure_never_manufactures_receipt(self):
++        import os
++        real=os.fsync;count=0
++        def sync(fd):
++            nonlocal count
++            count+=1
++            if count==2:raise OSError('directory sync failed')
++            return real(fd)
++        with patch.object(research,'now',return_value=NOW),patch('modelfc.acquisition_storage.os.fsync',side_effect=sync):
++            with self.assertRaises(research.ResearchWriteUncertain):self.run_capture()
++        before=self.snapshot();self.assertIn(research.CANDIDATE,before)
++        with patch.object(research,'now',side_effect=AssertionError('no reconstructed timing')):
++            self.assertEqual(self.run_capture()['state'],'INCOMPLETE')
++        self.assertEqual(before,self.snapshot())
++
++    def test_crash_before_receipt_and_uncertain_receipt_outcome(self):
++        real=Store.put
++        for completed in (False,True):
++            with tempfile.TemporaryDirectory() as p:
++                def put(store,name,record):
++                    if name==research.RECEIPT:
++                        if completed:real(store,name,record)
++                        raise OSError('receipt uncertain')
++                    return real(store,name,record)
++                with patch.object(research,'now',return_value=NOW),patch.object(Store,'put',put):
++                    with self.assertRaises(research.ResearchWriteUncertain):self.run_capture(Path(p))
++                with patch.object(research,'now',side_effect=AssertionError('no new clock')):
++                    r=self.run_capture(Path(p))
++                self.assertEqual(r['state'],'PAYLOAD_DURABLE_PRE_KICKOFF' if completed else 'INCOMPLETE')
++
++    def test_receipt_may_finish_later_attests_only_payload(self):
++        real=Store.put;clock=[NOW]
++        def put(store,name,record):
++            if name==research.RECEIPT:clock[0]=NOW+timedelta(days=1)
++            return real(store,name,record)
++        with patch.object(research,'now',side_effect=lambda:clock[0]),patch.object(Store,'put',put):
++            r=self.run_capture()
++        self.assertEqual(r['state'],'PAYLOAD_DURABLE_PRE_KICKOFF')
++        self.assertEqual(r['receipt']['semantics'],research.SEMANTICS)
++        self.assertEqual(r['receipt']['payload_durability_observed_at'],NOW.isoformat())
++
++    def test_input_correction_or_result_cannot_overwrite(self):
++        with patch.object(research,'now',return_value=NOW):self.run_capture()
++        before=self.snapshot()
++        self.data.replace_current(lambda b:b.replace(b',5,3',b',6,3',1))
++        with self.assertRaises(ValueError):self.run_capture()
++        self.assertEqual(before,self.snapshot())
++        with self.assertRaises(ValueError):self.run_capture(results={'corrected':True})
++        self.assertEqual(before,self.snapshot())
++
++    def test_same_day_excluded_future_and_postponed_fail_closed(self):
++        with patch.object(research,'now',return_value=NOW):first=self.run_capture()['candidate']
++        self.data.replace_current(lambda b:b+b'E0,17/10/2026,Other Home,Other Away,1,0,H,999,999\n')
++        with tempfile.TemporaryDirectory() as p,patch.object(research,'now',return_value=NOW):
++            second=self.run_capture(Path(p))['candidate']
++        self.assertEqual(first['paired_probabilities'],second['paired_probabilities'])
++        self.assertEqual(first['computation']['model_input_sha256'],second['computation']['model_input_sha256'])
++        self.data.replace_current(lambda b:b.replace(b'17/10/2026',b'18/10/2026'))
++        with tempfile.TemporaryDirectory() as p,patch.object(research,'now',return_value=NOW):
++            self.assertEqual(self.run_capture(Path(p))['state'],'NO_ELIGIBLE_FORECASTS')
++        self.data=fixture.PLHistoryTests();self.data.setUp();self.data.payload['matches'][0]['status']='POSTPONED'
++        with tempfile.TemporaryDirectory() as p,patch.object(research,'now',return_value=NOW):
++            r=self.run_capture(Path(p))
++        self.assertEqual(r['state'],'NO_ELIGIBLE_FORECASTS')
++        self.assertEqual(r['candidate']['paired_probabilities'],[])
++        self.assertIn('FIXTURE_NOT_SCHEDULED',r['candidate']['computation']['skips'][0]['reasons'])
++
++    def test_missing_calendar_and_empty_day_are_distinct(self):
++        raw,options=self.data.options();options.pop('as_of')
++        with patch.object(research,'now',return_value=NOW):
++            r=research.capture(self.store,None,enabled=True,sources=self.data.sources,**options)
++        self.assertEqual(r['candidate']['computation']['state'],'BLOCKED')
++        for m in self.data.payload['matches'][:8]:m['utcDate']='2026-10-18T14:00:00Z'
++        with tempfile.TemporaryDirectory() as p,patch.object(research,'now',return_value=NOW):
++            r=self.run_capture(Path(p))
++        self.assertEqual(r['candidate']['computation']['state'],'EMPTY')
++
++    def test_concurrent_attempt_is_busy_without_duplicate(self):
++        entered=threading.Event();release=threading.Event();real=Store.put
++        def put(store,name,record):
++            if name==research.CANDIDATE:
++                entered.set();self.assertTrue(release.wait(5))
++            return real(store,name,record)
++        with patch.object(research,'now',return_value=NOW),patch.object(Store,'put',put),ThreadPoolExecutor() as pool:
++            future=pool.submit(self.run_capture)
++            try:
++                self.assertTrue(entered.wait(5))
++                with self.assertRaises(BlockingIOError):self.run_capture()
++            finally:release.set()
++            self.assertEqual(future.result()['state'],'PAYLOAD_DURABLE_PRE_KICKOFF')
++        self.assertEqual(len(self.snapshot()),2)
++
++    def test_receipt_hash_binding_and_private_store(self):
++        with patch.object(research,'now',return_value=NOW):r=self.run_capture()
++        with self.assertRaises(ValueError):research._result(r['candidate'],{**r['receipt'],'candidate_sha256':'0'*64},'EXISTING')
++        self.store.chmod(0o755)
++        try:
++            with self.assertRaises(ValueError):self.run_capture()
++        finally:self.store.chmod(0o700)
++        with private_store(self.store) as store:self.assertIsNotNone(store.get(research.CANDIDATE))
+diff --git a/tests/test_pl_corner_research_runner.py b/tests/test_pl_corner_research_runner.py
+new file mode 100644
+index 00000000..983bbbb2
+--- /dev/null
++++ b/tests/test_pl_corner_research_runner.py
+@@ -0,0 +1,222 @@
++"""Synthetic registry coordination and immutable research event chains only."""
++from contextlib import ExitStack
++from concurrent.futures import ThreadPoolExecutor
++import threading
++from datetime import timedelta
++import json
++from pathlib import Path
++import tempfile
++import unittest
++from unittest.mock import patch
++
++from modelfc import pl_corner_research_runner as runner
++from modelfc import pl_corner_research_capture as capture
++from modelfc.acquisition_storage import Store, encoded, fingerprint
++from tests import test_pl_history_readiness as fixture
++from tests.test_pl_calendar import NOW
++
++
++class ResearchRunnerTests(unittest.TestCase):
++    def setUp(self):
++        self.data=fixture.PLHistoryTests();self.data.setUp()
++        self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
++        self.root=Path(self.temp.name);self.registry=self.root/'registry';self.registry.mkdir(mode=0o700)
++        self.a=self.root/'a';self.a.mkdir(mode=0o700)
++        self.b=self.root/'b';self.b.mkdir(mode=0o700)
++        self.stack=ExitStack();self.addCleanup(self.stack.close)
++        self.clock=self.stack.enter_context(patch.object(runner,'now',return_value=NOW))
++        self.stack.enter_context(patch.object(capture,'now',return_value=NOW))
++        self.stack.enter_context(patch('socket.socket',side_effect=AssertionError('network')))
++
++    def authority(self):
++        info=self.registry.stat()
++        return runner.RegistryAuthority(str(self.registry),info.st_dev,info.st_ino,info.st_uid)
++
++    def run_capture(self, operation='one', store=None):
++        raw,options=self.data.options();options.pop('as_of')
++        return runner.run_once(self.registry,store or self.a,raw,operation_id=operation,authority=self.authority(),enabled=True,
++                               sources=self.data.sources,**options)
++
++    def frozen(self):
++        rows={p.name:json.loads(p.read_bytes())['record'] for p in self.registry.iterdir()}
++        intent=next(r for n,r in rows.items() if n.startswith('intent-'))
++        done=next(r for n,r in rows.items() if n.startswith('done-'))
++        return intent['fixtures'][0],done['candidate_sha256']
++
++    def append(self, raw, kind='result', previous=None, reason=None, reviewed=None, options=None):
++        identity,pin=self.frozen();source=fingerprint(raw)
++        transition=dict(operation_id='one',fixture=identity,candidate_sha256=pin,kind=kind,
++                        source_sha256=source,previous=previous,reason=reason)
++        return runner.record_evidence(self.registry,operation_id='one',fixture_id=identity['provider_fixture_id'],
++            raw=raw,source_sha256=source,kind=kind,reviewed_transition_sha256=reviewed or fingerprint(encoded(transition)),
++            previous=previous,reason=reason,calendar_options=options,authority=self.authority(),enabled=True)
++
++    def result(self, home=5, away=3):
++        identity,_=self.frozen();at=NOW+timedelta(hours=7);self.clock.return_value=at
++        return encoded(dict(fixture=identity,status='FINISHED',period='REGULATION',
++            completed_at=(NOW+timedelta(hours=6)).isoformat(),retrieved_at=at.isoformat(),
++            home_goals=None,away_goals=None,home_corners=home,away_corners=away,
++            provider='synthetic-fixture',source_sha256='a'*64))
++
++    def inspect(self):
++        identity,_=self.frozen()
++        return runner.inspect_fixture(self.registry,operation_id='one',fixture_id=identity['provider_fixture_id'],authority=self.authority())
++
++    def test_disabled_without_io_and_duplicate_across_stores(self):
++        self.assertEqual(runner.run_once('/missing','/missing',None,operation_id='x')['state'],'DISABLED')
++        self.assertEqual(self.run_capture()['capture_state'],'PAYLOAD_DURABLE_PRE_KICKOFF')
++        original={p.name:p.read_bytes() for p in self.a.iterdir()}
++        with patch.object(capture,'capture',side_effect=AssertionError('no duplicate capture')):
++            self.assertEqual(self.run_capture(store=self.b)['state'],'EXISTING')
++            self.assertEqual(self.run_capture('two',self.b)['state'],'DUPLICATE')
++        self.assertEqual(list(self.b.iterdir()),[])
++        self.assertEqual(original,{p.name:p.read_bytes() for p in self.a.iterdir()})
++
++    def test_changed_inputs_operation_and_kickoff_conflict(self):
++        self.run_capture();self.data.replace_current(lambda b:b.replace(b',5,3',b',6,3',1))
++        with self.assertRaisesRegex(ValueError,'OPERATION_CONFLICT'):self.run_capture()
++        self.data.payload['matches'][0]['utcDate']='2026-10-17T15:00:00Z'
++        with self.assertRaisesRegex(ValueError,'IDENTITY_CONFLICT'):self.run_capture('two',self.b)
++        self.assertEqual(list(self.b.iterdir()),[])
++
++    def test_interrupted_capture_is_not_retried(self):
++        with patch.object(capture,'capture',side_effect=OSError('interrupted')):
++            with self.assertRaises(OSError):self.run_capture()
++        with patch.object(capture,'capture',side_effect=AssertionError('no retry')):
++            self.assertEqual(self.run_capture()['state'],'INCOMPLETE')
++            with self.assertRaisesRegex(ValueError,'RECOVERY_REQUIRED'):self.run_capture('two',self.b)
++        self.assertEqual(list(self.a.iterdir()),[])
++
++    def test_done_write_uncertainty_preserves_original(self):
++        real=Store.put
++        def put(store,name,row):
++            result=real(store,name,row)
++            if name.startswith('done-'):raise OSError('done sync uncertain')
++            return result
++        with patch.object(Store,'put',put):
++            with self.assertRaises(capture.ResearchWriteUncertain):self.run_capture()
++        with patch.object(capture,'capture',side_effect=AssertionError('no recapture')):
++            self.assertEqual(self.run_capture(store=self.b)['state'],'EXISTING')
++
++    def test_missing_pending_final_correction_and_duplicate(self):
++        self.run_capture();original={p.name:p.read_bytes() for p in self.a.iterdir()}
++        self.assertEqual(self.inspect()['state'],'MISSING_RESULT')
++        pending=self.append(self.result(None,None));self.assertEqual(pending['state'],'PENDING')
++        final=self.append(self.result(),previous=pending['event_sha256'],reason='Synthetic final receipt reviewed')
++        self.assertEqual(final['state'],'FINAL')
++        corrected=self.append(self.result(6,3),previous=final['event_sha256'],reason='Synthetic correction reviewed')
++        self.assertEqual(corrected,self.append(self.result(6,3),previous=final['event_sha256'],reason='Synthetic correction reviewed'))
++        self.assertEqual(len(self.inspect()['events']),3)
++        self.assertEqual(original,{p.name:p.read_bytes() for p in self.a.iterdir()})
++        with self.assertRaisesRegex(ValueError,'STALE_CHAIN_TIP'):
++            self.append(self.result(7,3),previous=final['event_sha256'],reason='Stale review')
++
++    def test_result_identity_chronology_and_review_rejection(self):
++        self.run_capture();raw=self.result()
++        with self.assertRaisesRegex(ValueError,'NOT_REVIEWED'):self.append(raw,reviewed='0'*64)
++        value=json.loads(raw);value['fixture']['home_team']='Wrong team'
++        with self.assertRaises(ValueError):self.append(encoded(value))
++        value=json.loads(raw);value['completed_at']=NOW.isoformat()
++        with self.assertRaises(ValueError):self.append(encoded(value))
++        self.assertEqual(self.inspect()['state'],'MISSING_RESULT')
++
++    def test_postponement_reschedule_and_cancellation_hold_results(self):
++        for status in ('POSTPONED','CANCELLED','TIMED'):
++            with self.subTest(status=status):
++                # Independent synthetic registry for each scenario.
++                self.registry=self.root/status;self.registry.mkdir(mode=0o700)
++                destination=self.root/(status+'capture');destination.mkdir(mode=0o700)
++                self.data=fixture.PLHistoryTests();self.data.setUp();self.clock.return_value=NOW
++                self.run_capture(store=destination)
++                self.data.payload['matches'][0]['status']=status
++                if status=='TIMED':self.data.payload['matches'][0]['utcDate']='2026-10-17T15:00:00Z'
++                raw,options=self.data.options();options.pop('as_of');options.pop('selected_day');options.pop('bundle_sha256')
++                event=self.append(raw,'calendar',options=options)
++                self.assertEqual(event['state'],{'POSTPONED':'POSTPONED','CANCELLED':'CANCELED','TIMED':'RESCHEDULED'}[status])
++                held=self.append(self.result(),previous=event['event_sha256'],reason='Final receipt retained for review')
++                self.assertEqual(held['state'],'HELD_STATUS_CONFLICT')
++
++    def test_late_capture_cannot_get_successful_result(self):
++        with patch.object(capture,'now',side_effect=[NOW,NOW,NOW+timedelta(hours=4)]):
++            self.assertEqual(self.run_capture()['capture_state'],'LATE_EXCLUDED')
++        self.assertEqual(self.append(self.result())['state'],'EXCLUDED_CAPTURE')
++
++    def test_event_write_uncertainty_repeated_delivery_no_new_timestamp(self):
++        self.run_capture();raw=self.result();real=Store.put
++        def put(store,name,row):
++            value=real(store,name,row)
++            if name.startswith('event-'):raise OSError('uncertain event write')
++            return value
++        with patch.object(Store,'put',put):
++            with self.assertRaises(capture.ResearchWriteUncertain):self.append(raw)
++        self.clock.return_value=NOW+timedelta(days=1)
++        event=self.append(raw)
++        self.assertEqual(event['recorded_at'],(NOW+timedelta(hours=7)).isoformat())
++        self.assertEqual(len(self.inspect()['events']),1)
++
++    def test_capacity_and_preused_destination_fail_before_capture(self):
++        with patch.object(runner,'MAX_RECORDS',1):
++            with self.assertRaises(ValueError):self.run_capture()
++        self.assertEqual(list(self.a.iterdir()),[])
++        raw,options=self.data.options();options.pop('as_of')
++        capture.capture(self.a,raw,enabled=True,sources=self.data.sources,**options)
++        with self.assertRaisesRegex(ValueError,'DESTINATION_ALREADY_USED'):self.run_capture()
++
++    def test_mixed_duplicate_blocks_entire_batch_and_does_not_mask_conflict(self):
++        self.run_capture();before={p.name:p.read_bytes() for p in self.registry.iterdir()}
++        self.data.payload['matches'][8]['utcDate']='2026-10-17T16:00:00Z'
++        mixed=self.run_capture('two',self.b)
++        self.assertEqual(mixed['state'],'BLOCKED_PARTIAL_DUPLICATE')
++        self.assertEqual(len(mixed['overlaps']),8);self.assertEqual(len(mixed['uncovered']),1)
++        self.assertTrue(mixed['whole_batch_blocked'])
++        self.assertEqual(before,{p.name:p.read_bytes() for p in self.registry.iterdir()})
++        self.data.payload['matches'][7]['utcDate']='2026-10-17T17:00:00Z'
++        with self.assertRaisesRegex(ValueError,'IDENTITY_CONFLICT'):self.run_capture('two',self.b)
++        self.assertEqual(list(self.b.iterdir()),[])
++
++    def test_later_reverse_identity_conflict_not_masked_by_earlier_duplicate(self):
++        self.run_capture();self.data.payload['matches'][7]['id']=999999
++        with self.assertRaisesRegex(ValueError,'REVERSE_IDENTITY_CONFLICT'):self.run_capture('two',self.b)
++
++    def test_intent_sync_uncertainty_and_same_registry_lock(self):
++        real=Store.put
++        def put(store,name,row):
++            value=real(store,name,row)
++            if name.startswith('intent-'):raise OSError('intent sync uncertain')
++            return value
++        with patch.object(Store,'put',put):
++            with self.assertRaises(capture.ResearchWriteUncertain):self.run_capture()
++        self.assertEqual(self.run_capture()['state'],'INCOMPLETE')
++        self.assertEqual(list(self.a.iterdir()),[])
++
++    def test_missing_fixture_status_and_changed_store_reject(self):
++        self.run_capture();raw,options=self.data.options();options.pop('as_of');options.pop('selected_day');options.pop('bundle_sha256')
++        # A valid full calendar whose target ID changed is not evidence of cancellation.
++        self.data.payload['matches'][0]['id']=999999
++        raw,_=self.data.options()
++        with self.assertRaisesRegex(ValueError,'MISSING_FIXTURE'):self.append(raw,'calendar',options=options)
++        self.data=fixture.PLHistoryTests();self.data.setUp()
++        self.a.rename(self.root/'original');self.a.mkdir(mode=0o700)
++        with self.assertRaisesRegex(ValueError,'STORE_REPLACED'):self.run_capture()
++
++    def test_concurrent_different_store_cannot_pass_registry_reservation(self):
++        entered=threading.Event();release=threading.Event();real=capture.capture
++        def held(*args,**kwargs):
++            entered.set();self.assertTrue(release.wait(5))
++            return real(*args,**kwargs)
++        with patch.object(capture,'capture',held),ThreadPoolExecutor() as pool:
++            pending=pool.submit(self.run_capture)
++            try:
++                self.assertTrue(entered.wait(5))
++                with self.assertRaises(BlockingIOError):self.run_capture('two',self.b)
++            finally:release.set()
++            self.assertEqual(pending.result()['capture_state'],'PAYLOAD_DURABLE_PRE_KICKOFF')
++        self.assertEqual(list(self.b.iterdir()),[])
++
++    def test_unbounded_source_iterator_rejected_without_consuming(self):
++        def stream():
++            raise AssertionError('must not consume arbitrary iterator')
++            yield None
++        self.data.sources=stream()
++        with self.assertRaisesRegex(ValueError,'FINITE_SOURCES_REQUIRED'):self.run_capture()
++        self.assertEqual(list(self.registry.iterdir()),[])
+diff --git a/tests/test_pl_research_reconciliation.py b/tests/test_pl_research_reconciliation.py
+new file mode 100644
+index 00000000..681cf00a
+--- /dev/null
++++ b/tests/test_pl_research_reconciliation.py
+@@ -0,0 +1,153 @@
++"""One finite deployability pass: synthetic interruption and authority scenarios."""
++from dataclasses import asdict
++import json
++import unittest
++from unittest.mock import patch
++
++from modelfc import pl_corner_research_runner as runner
++from modelfc import pl_corner_research_capture as capture
++from modelfc.acquisition_storage import Store
++from tests import test_pl_corner_research_runner as fixtures
++from tests.test_pl_calendar import NOW
++
++
++class ReconciliationTests(unittest.TestCase):
++    def setUp(self):
++        self.base=fixtures.ResearchRunnerTests();self.base.setUp()
++        self.addCleanup(self.base.doCleanups)
++        self.authority=self.base.authority()
++
++    def capture(self, registry=None, authority=None, operation='one'):
++        raw,options=self.base.data.options();options.pop('as_of')
++        return runner.run_once(registry or self.base.registry,self.base.a,raw,operation_id=operation,
++            authority=authority or self.authority,enabled=True,sources=self.base.data.sources,**options)
++
++    def snapshot(self):
++        return {str(p.relative_to(self.base.root)):p.read_bytes() for p in self.base.root.rglob('*.json')}
++
++    def report(self, **options):
++        before=self.snapshot()
++        with patch.object(runner,'now',side_effect=AssertionError('no new timestamp')), \
++             patch.object(capture,'capture',side_effect=AssertionError('no model/capture')), \
++             patch.object(capture,'_pins',side_effect=AssertionError('use recorded pins')), \
++             patch.object(Store,'put',side_effect=AssertionError('no write')):
++            result=runner.reconcile_operation(self.base.registry,operation_id='one',authority=self.authority,**options)
++        self.assertEqual(before,self.snapshot());self.assertEqual(result['writes'],0)
++        self.assertFalse(result['eligibility_reassessed'])
++        return result
++
++    def test_no_reservation_and_reservation_only_are_not_completion(self):
++        self.assertEqual(self.report()['state'],'NO_RESERVATION')
++        with patch.object(capture,'capture',side_effect=OSError('crash after reservation')):
++            with self.assertRaises(OSError):self.capture()
++        report=self.report();self.assertEqual(report['state'],'HOLD')
++        self.assertEqual(report['artifact_state'],'RESERVATION_ONLY')
++        self.assertIsNone(report['durability_receipt'])
++
++    def test_candidate_without_receipt_cannot_reconstruct_timestamp(self):
++        real=Store.put
++        def put(store,name,record):
++            if name==capture.RECEIPT:raise OSError('crash before receipt')
++            return real(store,name,record)
++        with patch.object(Store,'put',put):
++            with self.assertRaises(capture.ResearchWriteUncertain):self.capture()
++        report=self.report();self.assertEqual(report['state'],'HOLD')
++        self.assertEqual(report['artifact_state'],'CANDIDATE_WITHOUT_DURABILITY_RECEIPT')
++        self.assertIsNone(report['capture_state']);self.assertIsNone(report['durability_receipt'])
++
++    def test_valid_capture_missing_done_remains_hold_even_after_restart(self):
++        real=runner._put
++        def put(store,name,row):
++            if name.startswith('done-'):raise OSError('crash before done')
++            return real(store,name,row)
++        with patch.object(runner,'_put',put):
++            with self.assertRaises(OSError):self.capture()
++        self.authority=runner.RegistryAuthority(**asdict(self.authority))
++        report=self.report();self.assertEqual(report['state'],'HOLD')
++        self.assertEqual(report['artifact_state'],'VALID_CAPTURE_WITHOUT_RUNNER_COMPLETION')
++        self.assertEqual(report['capture_state'],'PAYLOAD_DURABLE_PRE_KICKOFF')
++        self.assertEqual(report['durability_receipt']['payload_durability_observed_at'],NOW.isoformat())
++        self.assertEqual(self.capture()['state'],'INCOMPLETE')
++
++    def test_completed_and_expected_event_present_or_absent(self):
++        self.capture();self.assertEqual(self.report()['artifact_state'],'COMPLETE_RECORDS')
++        event=self.base.append(self.base.result())
++        report=self.report(expected_transition_sha256=event['reviewed_transition_sha256'])
++        self.assertEqual(report['expected_event_state'],'PRESENT')
++        self.assertEqual(report['expected_event'],event)
++        self.assertEqual(self.report(expected_transition_sha256='0'*64)['expected_event_state'],'ABSENT_NOT_RECONSTRUCTED')
++
++    def test_candidate_must_match_reserved_input_pins(self):
++        with patch.object(capture,'capture',side_effect=OSError('interrupt')):
++            with self.assertRaises(OSError):self.capture()
++        self.base.data.replace_current(lambda b:b.replace(b',5,3',b',6,3',1))
++        raw,options=self.base.data.options();options.pop('as_of')
++        capture.capture(self.base.a,raw,enabled=True,sources=self.base.data.sources,**options)
++        with self.assertRaisesRegex(ValueError,'CAPTURE_INTENT_MISMATCH'):self.report()
++
++    def test_registry_authority_blocks_different_path_replacement_and_symlink(self):
++        other=self.base.root/'other';other.mkdir(mode=0o700)
++        with self.assertRaisesRegex(ValueError,'PATH_MISMATCH'):self.capture(registry=other)
++        with self.assertRaisesRegex(ValueError,'AUTHORITY_REQUIRED'):
++            runner.reconcile_operation(self.base.registry,operation_id='one')
++        original=self.base.root/'original';self.base.registry.rename(original);self.base.registry.mkdir(mode=0o700)
++        with self.assertRaisesRegex(ValueError,'IDENTITY_MISMATCH'):self.capture()
++        self.base.registry.rmdir();self.base.registry.symlink_to(original,target_is_directory=True)
++        with self.assertRaises(OSError):self.capture()
++        self.assertEqual(list(other.iterdir()),[]);self.assertEqual(list(original.iterdir()),[])
++
++    def test_authority_required_for_evidence_and_inspection(self):
++        self.capture();identity,_=self.base.frozen()
++        with self.assertRaisesRegex(ValueError,'AUTHORITY_REQUIRED'):
++            runner.inspect_fixture(self.base.registry,operation_id='one',fixture_id=identity['provider_fixture_id'])
++        with self.assertRaisesRegex(ValueError,'AUTHORITY_REQUIRED'):
++            runner.record_evidence(self.base.registry,operation_id='one',fixture_id=identity['provider_fixture_id'],
++                raw=b'{}',source_sha256=runner.fingerprint(b'{}'),kind='result',reviewed_transition_sha256='0'*64,enabled=True)
++
++    def test_corrupt_receipt_is_not_reported_as_missing(self):
++        self.capture();p=self.base.a/capture.RECEIPT;p.write_bytes(b'{}')
++        with self.assertRaises(ValueError):self.report()
++
++    def test_new_kickoff_before_reservation_vs_after_capture(self):
++        self.base.data.payload['matches'][0]['utcDate']='2026-10-17T15:00:00Z'
++        self.capture()
++        intent=json.loads(next(self.base.registry.glob('intent-*.json')).read_bytes())['record']
++        identity=next(i for i in intent['fixtures'] if i['provider_fixture_id']==str(self.base.data.payload['matches'][0]['id']))
++        self.assertEqual(identity['kickoff_utc'],'2026-10-17T15:00:00+00:00')
++        self.base.data.payload['matches'][0]['utcDate']='2026-10-17T16:00:00Z'
++        with self.assertRaisesRegex(ValueError,'IDENTITY_CONFLICT'):self.capture(operation='two')
++
++    def test_cancellation_reversal_stays_explicitly_held_and_corrections_append(self):
++        self.capture();original={p.name:p.read_bytes() for p in self.base.a.iterdir()}
++        self.base.data.payload['matches'][0]['status']='CANCELLED'
++        raw,options=self.base.data.options();options.pop('as_of');options.pop('selected_day');options.pop('bundle_sha256')
++        canceled=self.base.append(raw,'calendar',options=options)
++        self.base.data.payload['matches'][0]['status']='TIMED';raw,_=self.base.data.options()
++        reversed_event=self.base.append(raw,'calendar',options=options,previous=canceled['event_sha256'],reason='Reviewed synthetic reversal')
++        self.assertEqual(reversed_event['state'],'HELD_STATUS_CONFLICT')
++        final=self.base.append(self.base.result(),previous=reversed_event['event_sha256'],reason='Reviewed synthetic final')
++        corrected=self.base.append(self.base.result(6,3),previous=final['event_sha256'],reason='Reviewed synthetic correction')
++        self.assertEqual(corrected['state'],'HELD_STATUS_CONFLICT')
++        self.assertEqual(original,{p.name:p.read_bytes() for p in self.base.a.iterdir()})
++        self.assertEqual(self.report()['event_count'],4)
++
++    def test_postponed_before_capture_retains_whole_day_exclusion(self):
++        self.base.data.payload['matches'][0]['status']='POSTPONED'
++        self.assertEqual(self.capture()['capture_state'],'NO_ELIGIBLE_FORECASTS')
++        self.base.data.payload['matches'][0]['status']='TIMED'
++        self.assertEqual(self.capture(operation='two')['state'],'DUPLICATE')
++        self.assertEqual(self.report()['capture_state'],'NO_ELIGIBLE_FORECASTS')
++
++    def test_event_write_interrupted_before_record_is_not_reconstructed(self):
++        self.capture();raw=self.base.result();observed={};real=Store.put
++        def put(store,name,record):
++            if name.startswith('event-'):
++                observed['pin']=record['reviewed_transition_sha256']
++                raise OSError('interrupted before event record')
++            return real(store,name,record)
++        with patch.object(Store,'put',put):
++            with self.assertRaises(capture.ResearchWriteUncertain):self.base.append(raw)
++        report=self.report(expected_transition_sha256=observed['pin'])
++        self.assertEqual(report['expected_event_state'],'ABSENT_NOT_RECONSTRUCTED')
++        self.assertIsNone(report['expected_event']);self.assertEqual(report['event_count'],0)
++        self.assertEqual(report['artifact_state'],'COMPLETE_RECORDS')
