@@ -82,6 +82,30 @@ class PreparePythonFixtureDownloadTests(unittest.TestCase):
         self.assertEqual(calls, [official, snapshot])
         self.assertEqual(sleeps, [])
 
+    def test_403_uses_pinned_snapshot_and_keeps_archive_hash_checks(self):
+        payload = b'expected-pinned-bytes'
+        row = _row(payload)
+        official, snapshot = MOD.candidate_urls(row)
+        for snapshot_result in (payload, b'wrong', 403):
+            calls = []
+
+            def opener(url, timeout=60):
+                calls.append(url)
+                if url == official or snapshot_result == 403:
+                    raise _http_error(url, 403)
+                return _FakeResponse(snapshot_result)
+
+            with self.subTest(snapshot_result=snapshot_result):
+                if snapshot_result == payload:
+                    self.assertEqual(MOD.download_archive(row, opener=opener), payload)
+                elif snapshot_result == 403:
+                    with self.assertRaises(urllib.error.HTTPError):
+                        MOD.download_archive(row, opener=opener)
+                else:
+                    with self.assertRaisesRegex(ValueError, 'ARCHIVE_HASH'):
+                        MOD.download_archive(row, opener=opener)
+                self.assertEqual(calls, [official, snapshot])
+
     def test_transient_503_on_snapshot_retries_with_bounded_backoff_and_succeeds(self):
         payload = b'retried-snapshot-bytes'
         row = _row(payload)
