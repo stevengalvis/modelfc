@@ -1,2 +1,2 @@
 def remaining_attempts(limit: int, used: int) -> int:
-    return limit - used
+    return max(limit - used, 0)
