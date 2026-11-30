@@ -135,3 +135,95 @@ requires pinned `RegistryAuthority` configuration for enabled calls and inspecti
 and adds read-only `reconcile_operation`. Its artifact recognition does not clear
 pending intents or change study eligibility. Authority is operator-configured;
 never automatically enroll a replacement directory on restart.
+
+## Installed application boundary
+
+The follow-on fixed factory operation runs one action as the existing non-root
+`modelfc-runtime` account, with the absolute Python interpreter and source path
+from the pinned installed release. The factory supplies the single approved
+registry pin and job digest and controls which saved inputs and stores the runtime
+can reach. Run from a trusted working directory with a controlled environment.
+
+```sh
+PYTHONPATH=<release>/src <release-venv>/bin/python -B -P -s -m modelfc <absolute-job.json> <job-sha256>
+```
+
+The job is one UTF-8 JSON object of at most 16,384 bytes, hashed as saved. Keys
+below are required unless marked optional. Extra and duplicate keys are refused.
+All SHA-256 values are lowercase 64-character hex strings. All paths are absolute
+and normalized, with no symlinks. A file reference is exactly
+`{"path":"<absolute-path>","sha256":"<saved-bytes-sha256>"}`. Referenced files
+are nonempty and at most 2,000,000 bytes each. Result receipts have the existing
+65,536-byte limit. The adapter uses those exact bytes without rewriting them.
+
+| Keys on every job | Value |
+| --- | --- |
+| `version` | Integer `1` |
+| `action` | `"inspect"`, `"capture"`, or `"append-evidence"` |
+| `operation_id` | Original operation identifier, 1–80 ASCII letters, digits, underscores or hyphens |
+| `registry` | `{"path":"<absolute-path>","device":<st_dev>,"inode":<st_ino>,"owner":<st_uid>}` with nonnegative integer identity fields from the existing, operator-approved directory |
+
+| Action | Additional keys |
+| --- | --- |
+| `inspect` | Optional `fixture_id` selects fixture inspection. Alternatively, optional `expected_transition_sha256` selects an event to recognize during operation reconciliation. Omit both for operation reconciliation alone. |
+| `capture` | `enabled` (boolean), `store_dir` (existing private capture directory), `calendar` (file reference), `options` (below), and `sources` (exactly five objects, each with `path`, `sha256`, `name` matching `E0_[0-9]{4}.csv`, and `retrieved_at` as an ISO 8601 timestamp with timezone). |
+| `append-evidence` | `enabled` (boolean), `fixture_id`, `evidence` (file reference), `kind` (`"calendar"` or `"result"`), `reviewed_transition_sha256`, `previous` (null or current event SHA-256), and `reason` (null or a reviewed string of at most 2,000 characters). Include `options` exactly when `kind` is `"calendar"`. |
+
+Fixture IDs are strings of 1–40 ASCII digits. Calendar `options` holds exactly
+`contract` (the file reference of the reviewed mapping contract),
+`competition` (`"E0"`), and `season_year` (integer). Capture adds
+`selected_day` (`YYYY-MM-DD` in the calendar's existing day semantics).
+The original calendar and result receipt retrieval times travel inside the
+pinned bytes. The five history receipt times are explicit in the job.
+Mutating actions require `enabled: true`; a boolean false returns `DISABLED`
+before opening any referenced inputs or stores.
+
+The process writes one bounded JSON object on stdout. Its required fields are
+`version` (1), `action` and `operation_id` (strings or null until validated),
+`state` (string), `provider_requests` (0), and `reason` (null or a fixed
+diagnostic string). Depending on the action and artifacts present, it may include:
+
+- State strings `capture_state`, `artifact_state`, and `expected_event_state`.
+- SHA-256 strings `intent_sha256`, `request_sha256`, `candidate_sha256`,
+  `event_sha256`, `reviewed_transition_sha256`, and `durability_receipt_sha256`.
+  The event hash identifies the appended event, fixture chain tip, or matching
+  reconciled event as applicable. The receipt hash covers canonical receipt bytes.
+- Integer counts `event_count`, `overlaps_count`, and `uncovered_count`.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | The action returned a library result. Read the state for the outcome, including exclusions, duplicates, missing evidence or an inspection `HOLD`. |
+| 2 | Disabled or rejected. Fixed reasons are `USAGE`, `INVALID_JOB`, `ENABLE_REQUIRED`, `RUNTIME_DEPENDENCY_MISSING`, `JOB_MISSING`, `JOB_UNREADABLE`, `JOB_HASH_MISMATCH`, `INPUT_MISSING`, `INPUT_UNREADABLE`, `INPUT_HASH_MISMATCH`, `REGISTRY_MISSING`, `REGISTRY_BUSY`, `REGISTRY_REJECTED`, `STORE_MISSING`, `STORE_BUSY`, `RUNNER_REJECTED`, or `RUNNER_FAILURE`. |
+| 3 | Mutation may be incomplete or its durability uncertain. State is `INCOMPLETE` or `UNCERTAIN`, with reason `RECONCILIATION_REQUIRED`. Preserve the job, source bytes, receipt times, operation ID, registry and capture store. Inspect the same operation and, for an append, supply the original transition pin. |
+
+Treat an abnormal termination or absent result after dispatch of a mutating job
+as uncertain. Keep originals available for reconciliation and use the existing
+recovery table. A zero exit from inspection reports the artifacts observed.
+
+### Minimal host prerequisites
+
+- Pinned installed ModelFC release containing this module, with its locked Python
+  runtime dependencies and Europe/London timezone data. The runtime account needs
+  read/traverse access to the release and execute access to the interpreter.
+- Existing operator-approved registry with the recorded device, inode, owner and
+  absolute path. The registry and each used capture directory must be mode
+  `0700`, owned by `modelfc-runtime`, with existing records mode `0600`.
+  Inspect needs search/read and an exclusive directory lock on the registry and
+  any linked capture store. Append additionally needs registry write access.
+  Capture additionally needs registry write access and write access to an
+  existing clean private destination for a new operation.
+- Saved job and inputs must be readable by the runtime, singly linked regular
+  files owned by root or the runtime, with group/other write bits clear.
+  Ancestors must pass the existing ownership, traversal and symlink guards.
+  Restrict read ACLs to the runtime and authorized evidence custodian. Retain the
+  job digest, independent registry configuration and original inputs.
+- Capture needs an existing writable private scratch parent for the history
+  adapter, a healthy host clock, and the existing Linux private-store
+  filesystem support for directory locking, `O_TMPFILE`, `/proc/self/fd`
+  linking, and file/directory `fsync`. Append uses the same write primitives.
+
+If any prerequisite is absent, the operator supplies it through the existing
+host setup and retains the approved registry pins. This entrypoint creates no
+directory or registry authority. Installed release availability, the account,
+the registry pins, filesystem/clock acceptance and original authenticated inputs
+are host prerequisites whose current status requires operator verification.
