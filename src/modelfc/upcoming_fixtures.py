@@ -328,7 +328,9 @@ class FixtureClues:
             value = getattr(self, field)
             if value is not None and (not isinstance(value, str) or not value.strip()):
                 raise ValueError(f"{field} must be non-empty text when provided")
-        if self.match_date is not None and not isinstance(self.match_date, date):
+        if self.match_date is not None and (
+            not isinstance(self.match_date, date) or isinstance(self.match_date, datetime)
+        ):
             raise ValueError("match_date must be a date when provided")
         if self.team_side is not None and self.team_side not in {"home", "away"}:
             raise ValueError("team_side must be home or away")
