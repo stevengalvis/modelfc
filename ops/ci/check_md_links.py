@@ -1,7 +1,10 @@
 """Check relative Markdown link and image destinations, outside fenced code."""
 
+from html import unescape
+from html.entities import html5
 from pathlib import Path
 import re
+from string import punctuation
 from urllib.parse import unquote, urlsplit
 
 
@@ -16,7 +19,11 @@ ANGLE_DESTINATION = re.compile(r"<((?:\\.|[^<>\\\n])*)>")
 INLINE_END = re.compile(
     r"""(?:[ \t\n]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?""" + SPACE + r"\)"
 )
-CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
+ESCAPE = r"\\[" + re.escape(punctuation) + "]"
+CODE_SPAN = re.compile(ESCAPE + r"|(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)", re.DOTALL)
+DESTINATION_TOKEN = re.compile(
+    "(" + ESCAPE + r")|(&#(?:[0-9]{1,7}|[xX][0-9a-fA-F]{1,6});)|&([A-Za-z][A-Za-z0-9]*;)"
+)
 SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 
 
@@ -62,16 +69,24 @@ def prose_blocks(text):
             else:
                 break
         marker = FENCE.match(content)
-        if marker and (marker[1][0] == "~" or "`" not in marker[2]):
+        opens_fence = marker and (marker[1][0] == "~" or "`" not in marker[2])
+        if opens_fence or not content.strip():
             if lines:
                 yield number - len(lines), "\n".join(lines)
                 lines.clear()
-            fence = marker[1]
+            if opens_fence:
+                fence = marker[1]
             continue
-        # Keep code spans inside link labels and blank out link-like code.
-        lines.append(CODE_SPAN.sub(lambda match: " " * len(match[0]), content))
+        lines.append(content)
     if lines:
         yield number + 1 - len(lines), "\n".join(lines)
+
+
+def mask_code_spans(block):
+    # Keep code spans inside link labels and preserve diagnostic line numbers.
+    return CODE_SPAN.sub(
+        lambda match: re.sub(r"[^\n]", " ", match[0]) if match[1] else match[0], block,
+    )
 
 
 def parse_destination(block, start):
@@ -114,7 +129,7 @@ def label_ends(block):
 
 def destinations(text):
     for first_line, block in prose_blocks(text):
-        for start, label_end in label_ends(block):
+        for start, label_end in label_ends(mask_code_spans(block)):
             match = INLINE_LINK.match(block, label_end)
             inline = match is not None
             if not inline:
@@ -133,13 +148,24 @@ def destinations(text):
             yield first_line + block.count("\n", 0, start), value
 
 
+def decode_destination(destination):
+    def decode(match):
+        if match[1]:
+            return match[0][1:]
+        if match[2]:
+            return unescape(match[2])
+        return html5.get(match[3], match[0])
+
+    return DESTINATION_TOKEN.sub(decode, destination)
+
+
 def check(root, paths):
     for path in sorted(paths):
         if path.suffix.lower() not in {".md", ".markdown"}:
             continue
         text = (root / path).read_text(encoding="utf-8")
         for number, destination in destinations(text):
-            value = re.sub(r"\\([^\w\s])", r"\1", destination)
+            value = decode_destination(destination)
             if value.startswith("/") or SCHEME.match(value):
                 continue
             url = urlsplit(value)

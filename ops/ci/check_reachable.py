@@ -392,60 +392,108 @@ def command_references(command):
             "env", "exec", "command", "then", "do", "if", "elif", "!",
         }):
             words.pop(0)
-        if not words:
+        yield from argv_references(words)
+
+
+def argv_references(words):
+    if not words:
+        return
+    program, *arguments = words
+    name = Path(program).name
+    if PYTHON_COMMAND.fullmatch(name):
+        kind, target = python_target(arguments, str)
+        if kind == "launch" and target and MODULE_NAME.fullmatch(target):
+            yield kind, target
+        elif kind == "path" and target:
+            yield kind, target
+        if kind == "launch" and target in APP_SERVERS:
+            name = target
+            arguments = arguments[arguments.index(target) + 1:]
+    elif name.endswith(".py"):
+        yield "path", program
+    if name in APP_SERVERS:
+        for argument in arguments:
+            if match := APP.fullmatch(argument):
+                yield "module", match[1]
+
+
+def workflow_commands(text):
+    """Extract run commands from literal and folded workflow scalars."""
+    lines = text.splitlines()
+    index = 0
+    while index < len(lines):
+        raw = lines[index]
+        index += 1
+        line = raw.lstrip()
+        match = WORKFLOW_RUN.fullmatch(line)
+        if not match:
             continue
-        program, *arguments = words
-        name = Path(program).name
-        if PYTHON_COMMAND.fullmatch(name):
-            kind, target = python_target(arguments, str)
-            if kind == "launch" and target and MODULE_NAME.fullmatch(target):
-                yield kind, target
-            elif kind == "path" and target:
-                yield kind, target
-            if kind == "launch" and target in APP_SERVERS:
-                name = target
-                arguments = arguments[arguments.index(target) + 1:]
-        elif name.endswith(".py"):
-            yield "path", program
-        if name in APP_SERVERS:
-            for argument in arguments:
-                if match := APP.fullmatch(argument):
-                    yield "module", match[1]
+        command = match[1]
+        if header := re.fullmatch(r"([|>])([1-9][+-]?|[+-][1-9]?|)(?:\s+#.*)?\s*", command):
+            parent = len(raw) - len(line) + (2 if line.startswith("- ") else 0)
+            start = index
+            while index < len(lines):
+                content = lines[index]
+                if content.strip() and len(content) - len(content.lstrip()) <= parent:
+                    break
+                index += 1
+            block = lines[start:index]
+            first = next((content for content in block if content.strip()), "")
+            if not first:
+                continue
+            explicit = header[2].strip("+-")
+            indent = parent + int(explicit) if explicit else len(first) - len(first.lstrip())
+            block = [content[indent:] if content.strip() else "" for content in block]
+            command = "\n".join(block)
+            if header[1] == ">":
+                # Fold breaks between ordinary lines. A blank line contributes
+                # a newline, and more-indented lines keep their surrounding breaks.
+                command = re.sub(
+                    r"(?m)^([^ \t\n][^\n]*)\n(\n*)(?=[^ \t\n])",
+                    lambda match: match[1] + (match[2] or " "),
+                    command,
+                )
+        elif command.startswith("'") and command.endswith("'"):
+            command = command[1:-1].replace("''", "'")
+        elif command.startswith('"') and command.endswith('"'):
+            try:
+                command = json.loads(command)
+            except json.JSONDecodeError:
+                continue
+        yield command
 
 
 def text_references(path, text):
     workflow = path.is_relative_to(".github/workflows")
     shell = bool({".sh", ".bash", ".zsh"}.intersection(path.suffixes))
-    block_indent = None
+    container = path.name in {"Dockerfile", "Containerfile"}
+    commands = workflow_commands(text) if workflow else (text,)
+    for command in commands:
+        yield from script_references(path, command, workflow, shell, container)
+
+
+def script_references(path, text, workflow, shell, container):
     heredoc = None
     for raw in text.replace("\\\n", "").splitlines():
         line = raw.lstrip()
         if not line or line.startswith(("#", ";")):
             continue
-        indent = len(raw) - len(line)
-        if workflow:
-            if block_indent is not None and indent <= block_indent:
-                block_indent = None
+        if heredoc is not None:
+            if line == heredoc:
                 heredoc = None
-            if block_indent is None:
-                match = WORKFLOW_RUN.fullmatch(line)
-                if not match:
-                    continue
-                line = match[1]
-                if line.startswith(("|", ">")):
-                    block_indent = indent + (2 if raw.lstrip().startswith("- ") else 0)
-                    continue
-                # YAML can quote the entire shell command.
-                if line.startswith("'") and line.endswith("'"):
-                    line = line[1:-1].replace("''", "'")
-                elif line.startswith('"') and line.endswith('"'):
-                    try:
-                        line = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-        elif not shell and (match := COMMAND_FIELD.match(line)):
+            continue
+        if not (workflow or shell) and (match := COMMAND_FIELD.match(line)):
+            instruction = match[0].strip()
             line = line[match.end():]
-        elif not shell:
+            if container and instruction in {"RUN", "ENTRYPOINT", "CMD"} and line.startswith("["):
+                try:
+                    words = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(words, list) and all(isinstance(word, str) for word in words):
+                    yield from argv_references(words)
+                continue
+        elif not (workflow or shell):
             if match := CONFIG_TARGET.fullmatch(line):
                 target = match[1].strip("'\"")
                 if app := APP.fullmatch(target):
@@ -457,10 +505,6 @@ def text_references(path, text):
             if not path.is_relative_to("deploy") and path.name != "Makefile":
                 continue
 
-        if heredoc is not None:
-            if line == heredoc:
-                heredoc = None
-            continue
         if match := HEREDOC.search(line):
             heredoc = match[1]
         yield from command_references(line)

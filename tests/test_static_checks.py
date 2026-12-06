@@ -194,6 +194,51 @@ class StaticChecksTest(unittest.TestCase):
             [line for line in output.splitlines() if "Unreached Python file:" in line],
         )
 
+    def test_folded_workflow_run_preserves_shell_boundaries(self):
+        self.write(
+            ".github/workflows/launch.yml",
+            "jobs:\n"
+            "  demo:\n"
+            "    steps:\n"
+            "      - run: >- # Fold consecutive lines\n"
+            "          python -m\n"
+            "          demo.workflow\n"
+            "\n"
+            "          python -m demo.paragraph\n"
+            "      - run: >\n"
+            "          echo first\n"
+            "            python -m demo.indented\n"
+            "      - run: |\n"
+            "          echo first\n"
+            "          python -m demo.literal\n"
+            "      - run: >\n"
+            "          echo\n"
+            "          python -m demo.echo_argument\n",
+        )
+        for name in ("workflow", "paragraph", "indented", "literal", "echo_argument"):
+            self.write(f"src/demo/{name}.py")
+        output = self.run_checks(expected=1)
+        self.assertEqual(
+            ["  Unreached Python file: src/demo/echo_argument.py"],
+            [line for line in output.splitlines() if "Unreached Python file:" in line],
+        )
+
+    def test_docker_exec_form_uses_literal_arguments(self):
+        self.write(
+            "Dockerfile",
+            'FROM python:3.12\n'
+            'RUN ["python", "src/demo/script with spaces.py"]\n'
+            'ENTRYPOINT ["python", "-m", "demo.container"]\n'
+            'CMD ["echo", "first; python -m demo.hidden"]\n',
+        )
+        for name in ("container", "script with spaces", "hidden"):
+            self.write(f"src/demo/{name}.py")
+        output = self.run_checks(expected=1)
+        self.assertEqual(
+            ["  Unreached Python file: src/demo/hidden.py"],
+            [line for line in output.splitlines() if "Unreached Python file:" in line],
+        )
+
     def test_exec_uses_executable_evidence(self):
         self.write(
             "src/demo/__main__.py",
@@ -326,6 +371,40 @@ class StaticChecksTest(unittest.TestCase):
             [
                 "  docs/example.md:1: missing relative target missing.md",
                 "  docs/example.md:3: missing relative target also-missing.md",
+            ],
+            [line for line in output.splitlines() if "missing relative target" in line],
+        )
+
+    def test_markdown_destination_character_references(self):
+        self.write("docs/file&more.md")
+        self.write("docs/file&amp;more.md")
+        self.write("docs/file&ampunknown;more.md")
+        self.write(
+            "docs/example.md",
+            "[named](file&amp;more.md) [numeric](file&#x26;more.md)\n"
+            r"[escaped](file\&amp;more.md)" "\n"
+            "[unknown reference](file&ampunknown;more.md)\n"
+            "[external](https&colon;//example.test/path) [anchor](&#35;heading)\n",
+        )
+        self.run_checks()
+
+    def test_markdown_code_spans_across_lines(self):
+        self.write("docs/present.md")
+        self.write(
+            "docs/example.md",
+            "Text with ``inline code\n"
+            "[example](ignored.md) and a single ` backtick``.\n"
+            "[A `multiline\n"
+            "label`](present.md) [broken](missing.md)\n"
+            "An unmatched ` before a paragraph break.\n"
+            "\n"
+            "[broken](also-missing.md) and another unmatched `.\n",
+        )
+        output = self.run_checks(expected=1)
+        self.assertEqual(
+            [
+                "  docs/example.md:4: missing relative target missing.md",
+                "  docs/example.md:7: missing relative target also-missing.md",
             ],
             [line for line in output.splitlines() if "missing relative target" in line],
         )
