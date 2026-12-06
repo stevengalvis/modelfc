@@ -8,10 +8,10 @@ from urllib.parse import unquote, urlsplit
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 QUOTE = re.compile(r"^ {0,3}>[ \t]?")
 LIST_ITEM = re.compile(r"^ {0,3}(?:[-+*]|[0-9]{1,9}[.)]) {1,4}(?=\S)")
-LABEL = r"(?<!\\)\[(?:\\.|[^\[\]\\\n]|\[[^\[\]\n]*\])*\]"
+LABEL_TOKEN = re.compile(r"\\[^\n]|[\[\]]|\n[ \t]*\n")
 SPACE = r"[ \t]*(?:\n[ \t]*)?"
-INLINE_LINK = re.compile(LABEL + r"\(" + SPACE)
-REFERENCE = re.compile(r"^ {0,3}" + LABEL + ":" + SPACE, re.MULTILINE)
+INLINE_LINK = re.compile(r"\(" + SPACE)
+REFERENCE = re.compile(":" + SPACE)
 ANGLE_DESTINATION = re.compile(r"<((?:\\.|[^<>\\\n])*)>")
 INLINE_END = re.compile(
     r"""(?:[ \t\n]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?""" + SPACE + r"\)"
@@ -101,14 +101,31 @@ def parse_destination(block, start):
     return block[start:end], end
 
 
+def label_ends(block):
+    starts = []
+    for token in LABEL_TOKEN.finditer(block):
+        if token[0] == "[":
+            starts.append(token.start())
+        elif token[0] == "]" and starts:
+            yield starts.pop(), token.end()
+        elif token[0].startswith("\n"):
+            starts.clear()
+
+
 def destinations(text):
     for first_line, block in prose_blocks(text):
-        matches = sorted(
-            [(match.start(), match.end(), True) for match in INLINE_LINK.finditer(block)]
-            + [(match.start(), match.end(), False) for match in REFERENCE.finditer(block)]
-        )
-        for start, destination_start, inline in matches:
-            value, end = parse_destination(block, destination_start)
+        for start, label_end in label_ends(block):
+            match = INLINE_LINK.match(block, label_end)
+            inline = match is not None
+            if not inline:
+                line_start = block.rfind("\n", 0, start) + 1
+                indent = block[line_start:start]
+                if len(indent) > 3 or indent.strip(" "):
+                    continue
+                match = REFERENCE.match(block, label_end)
+                if not match:
+                    continue
+            value, end = parse_destination(block, match.end())
             if not value or (inline and not INLINE_END.match(block, end)):
                 continue
             if not inline and end < len(block) and not block[end].isspace():

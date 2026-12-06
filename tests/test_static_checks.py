@@ -138,6 +138,86 @@ class StaticChecksTest(unittest.TestCase):
             [line for line in output.splitlines() if "Unreached Python file:" in line],
         )
 
+    def test_shell_roots_require_invocations(self):
+        self.write(
+            ".github/workflows/launch.yml",
+            "        run: 'python -m demo.workflow'\n"
+            '        name: "python -m demo.workflow_label"\n',
+        )
+        self.write(
+            "scripts/launch.sh",
+            'echo "-m demo.hidden" src/demo/hidden_path.py\n'
+            'echo "python -m demo.quoted; python src/demo/quoted_path.py"\n'
+            'python -B -m demo.entry && python -I src/demo/script.py\n'
+            'python -c "pass" -m demo.program_arg\n'
+            'echo done # comment; python -m demo.inline_comment\n'
+            "cat <<'EOF'\n"
+            'python -m demo.heredoc\n'
+            'EOF\n',
+        )
+        self.write("src/demo/entry.py")
+        self.write("src/demo/script.py")
+        self.write("src/demo/workflow.py")
+        names = (
+            "heredoc", "hidden", "hidden_path", "inline_comment", "program_arg",
+            "quoted", "quoted_path", "workflow_label",
+        )
+        for name in names:
+            self.write(f"src/demo/{name}.py")
+        output = self.run_checks(expected=1)
+        self.assertEqual(
+            [f"  Unreached Python file: src/demo/{name}.py" for name in names],
+            [line for line in output.splitlines() if "Unreached Python file:" in line],
+        )
+
+    def test_literal_import_aliases_use_lexical_scope(self):
+        self.write(
+            "src/demo/__main__.py",
+            "from importlib import import_module as load\n"
+            "load('demo.real')\n"
+            "def unrelated(load):\n"
+            "    load('demo.shadowed')\n"
+            "def nested():\n"
+            "    load('demo.inherited')\n"
+            "    from importlib import import_module as local_load\n"
+            "    local_load('demo.local')\n"
+            "local_load('demo.outside')\n",
+        )
+        for name in ("real", "inherited", "local", "shadowed", "outside"):
+            self.write(f"src/demo/{name}.py")
+        output = self.run_checks(expected=1)
+        self.assertEqual(
+            [
+                "  Unreached Python file: src/demo/outside.py",
+                "  Unreached Python file: src/demo/shadowed.py",
+            ],
+            [line for line in output.splitlines() if "Unreached Python file:" in line],
+        )
+
+    def test_exec_uses_executable_evidence(self):
+        self.write(
+            "src/demo/__main__.py",
+            "import os\n"
+            "import sys\n"
+            "program = '/bin/echo'\n"
+            "os.execv(program, ['echo', '-m', 'demo.fake_exec'])\n"
+            "os.execv(unknown(), ['python', '-m', 'demo.unknown_exec'])\n"
+            "def run():\n"
+            "    program = '/usr/bin/python3'\n"
+            "    os.execv(program, ['python', '-m', 'demo.real_exec'])\n"
+            "os.execv(sys.executable, ['ignored', '-m', 'demo.sys_exec'])\n",
+        )
+        for name in ("fake_exec", "unknown_exec", "real_exec", "sys_exec"):
+            self.write(f"src/demo/{name}.py")
+        output = self.run_checks(expected=1)
+        self.assertEqual(
+            [
+                "  Unreached Python file: src/demo/fake_exec.py",
+                "  Unreached Python file: src/demo/unknown_exec.py",
+            ],
+            [line for line in output.splitlines() if "Unreached Python file:" in line],
+        )
+
     def test_baseline_stale_after_module_becomes_reachable_or_is_removed(self):
         self.write("src/demo/unused.py")
         self.write(
@@ -229,6 +309,23 @@ class StaticChecksTest(unittest.TestCase):
             [
                 "  docs/example.md:13: missing relative target missing(a(b)).md",
                 "  docs/example.md:14: missing relative target missing-ref(a(b(c))).md",
+            ],
+            [line for line in output.splitlines() if "missing relative target" in line],
+        )
+
+    def test_markdown_balanced_nested_labels(self):
+        self.write("docs/present.md")
+        self.write(
+            "docs/example.md",
+            "[outer [inner [nested]]](missing.md)\n"
+            "[outer [inner [nested]]](present.md)\n"
+            r"[escaped \[ label](also-missing.md)" "\n",
+        )
+        output = self.run_checks(expected=1)
+        self.assertEqual(
+            [
+                "  docs/example.md:1: missing relative target missing.md",
+                "  docs/example.md:3: missing relative target also-missing.md",
             ],
             [line for line in output.splitlines() if "missing relative target" in line],
         )
