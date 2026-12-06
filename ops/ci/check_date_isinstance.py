@@ -1,10 +1,12 @@
 """Flag direct date isinstance checks without a same-subject datetime guard.
 
-This is a syntactic check of boolean expressions. It recognizes the bare and
-datetime-qualified type names and does not resolve imports or track control flow.
-Guards can match names and attribute chains rooted in names. Attribute reads
-are assumed to be stable within the expression. A possible assignment to the
-root name between checks prevents a match.
+This is a syntactic check of boolean expressions and local statement guards
+(early-exit ``if isinstance(x, datetime): return/raise/break/continue`` and
+``if isinstance(x, datetime): ... else/elif ...`` branches). It recognizes bare
+and datetime-qualified type names and does not resolve imports. Guards can
+match names and attribute chains rooted in names. Attribute reads are assumed
+to be stable unless the root name or guarded attribute path is rebound between
+the guard and the date check.
 """
 
 import ast
@@ -61,7 +63,48 @@ def _rebinds(node, name):
     )
 
 
-def _has_guard(node, subject, parents):
+def _node_rebinds_subject(node, subject):
+    root_name = subject[0]
+    for child in ast.walk(node):
+        if isinstance(child, ast.Name) and isinstance(child.ctx, (ast.Store, ast.Del)) and child.id == root_name:
+            return True
+        if isinstance(child, ast.Attribute) and isinstance(child.ctx, (ast.Store, ast.Del)):
+            path = _subject_path(child)
+            if path is not None and path == subject[:len(path)]:
+                return True
+        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and child.name == root_name:
+            return True
+        if isinstance(child, ast.ExceptHandler) and child.name == root_name:
+            return True
+        if isinstance(child, (ast.Import, ast.ImportFrom)):
+            for alias in child.names:
+                bound = alias.asname or alias.name.split(".", 1)[0]
+                if bound == root_name:
+                    return True
+    return False
+
+
+def _stmt_always_exits(stmt):
+    if isinstance(stmt, (ast.Return, ast.Raise, ast.Break, ast.Continue)):
+        return True
+    if isinstance(stmt, ast.If) and stmt.orelse:
+        return _block_always_exits(stmt.body) and _block_always_exits(stmt.orelse)
+    return False
+
+
+def _block_always_exits(stmts):
+    return any(_stmt_always_exits(stmt) for stmt in stmts)
+
+
+def _containing_block(parent, stmt):
+    for attr in ("body", "orelse", "finalbody"):
+        block = getattr(parent, attr, None)
+        if isinstance(block, list) and stmt in block:
+            return attr, block
+    return None, None
+
+
+def _has_boolean_guard(node, subject, parents):
     # For a datetime, the date check starts true. Track that polarity through
     # negations and look for a sibling that blocks it from determining the result.
     outcome = True
@@ -83,6 +126,64 @@ def _has_guard(node, subject, parents):
             break
         node = parent
     return False
+
+
+def _has_statement_guard(node, subject, parents):
+    current = node
+    while not isinstance(current, ast.stmt):
+        parent = parents.get(current)
+        if parent is None:
+            return False
+        if isinstance(parent, ast.Lambda):
+            return False
+        current = parent
+
+    while current is not None:
+        parent = parents.get(current)
+        if parent is None:
+            return False
+
+        attr, block = _containing_block(parent, current)
+        if block is not None:
+            idx = block.index(current)
+            rebound = False
+            for prev in reversed(block[:idx]):
+                if (
+                    isinstance(prev, ast.If)
+                    and not _rebinds(prev.test, subject[0])
+                    and _forced_by_datetime(prev.test, subject, True)
+                    and _block_always_exits(prev.body)
+                    and not any(_node_rebinds_subject(stmt, subject) for stmt in prev.orelse)
+                ):
+                    return True
+                if _node_rebinds_subject(prev, subject):
+                    rebound = True
+                    break
+            if rebound:
+                return False
+            if (
+                attr == "orelse"
+                and isinstance(parent, ast.If)
+                and not _rebinds(parent.test, subject[0])
+                and _forced_by_datetime(parent.test, subject, True)
+            ):
+                return True
+
+        if isinstance(parent, (ast.For, ast.AsyncFor)) and _node_rebinds_subject(parent.target, subject):
+            return False
+        if isinstance(parent, (ast.With, ast.AsyncWith)):
+            if any(item.optional_vars is not None and _node_rebinds_subject(item.optional_vars, subject) for item in parent.items):
+                return False
+        if isinstance(parent, ast.ExceptHandler) and parent.name == subject[0]:
+            return False
+        if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Module)):
+            return False
+        current = parent
+    return False
+
+
+def _has_guard(node, subject, parents):
+    return _has_boolean_guard(node, subject, parents) or _has_statement_guard(node, subject, parents)
 
 
 def check(root, tracked_paths):
