@@ -17,7 +17,7 @@ INLINE_LINK = re.compile(r"\(" + SPACE)
 REFERENCE = re.compile(":" + SPACE)
 ANGLE_DESTINATION = re.compile(r"<((?:\\.|[^<>\\\n])*)>")
 INLINE_END = re.compile(
-    r"""(?:[ \t\n]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?""" + SPACE + r"\)"
+    r"""(?:[ \t\n]+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\)))?""" + SPACE + r"\)"
 )
 ESCAPE = r"\\[" + re.escape(punctuation) + "]"
 CODE_SPAN = re.compile(ESCAPE + r"|(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)", re.DOTALL)

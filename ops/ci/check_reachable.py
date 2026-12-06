@@ -29,12 +29,12 @@ CONFIG_TARGET = re.compile(
     r"""^['"]?(?:module|entrypoint|app|script)['"]?\s*[:=]\s*(.+?)\s*,?$"""
 )
 COMMAND_FIELD = re.compile(r"^(?:command\s*[:=]|Exec[A-Z]\w*=|RUN\s+|ENTRYPOINT\s+|CMD\s+)\s*")
+SYSTEMD_EXEC_PREFIX = re.compile(r"^[-@:+!]+(?=\S)")
 ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
 SHELL_PART = re.compile(
     r"""(?P<comment>(?<![^ \t;&|()])#.*)|"""
     r"""(?:\\.|'[^']*'|"(?:\\.|[^"\\])*"|(?!(?<![^ \t;&|()])#)[^\\'";&|()])+"""
 )
-HEREDOC = re.compile(r"""(?<!<)<<-?\s*['"]?(\w+)""")
 APP_SERVERS = {"uvicorn", "gunicorn", "hypercorn"}
 WORKFLOW_RUN = re.compile(r"^(?:-\s+)?run:\s*(.*)$")
 CONFIG_SUFFIXES = {".cfg", ".conf", ".env", ".ini", ".json", ".toml", ".yaml", ".yml"}
@@ -472,19 +472,123 @@ def text_references(path, text):
         yield from script_references(path, command, workflow, shell, container)
 
 
+def strip_config_comment(value):
+    """Strip an unquoted trailing comment from a config field value."""
+    quote = None
+    escaped = False
+    for index, char in enumerate(value):
+        if escaped:
+            escaped = False
+            continue
+        if quote:
+            if quote == '"' and char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = None
+            continue
+        if char in {"'", '"'}:
+            quote = char
+        elif char == "#":
+            return value[:index].rstrip()
+    return value.rstrip()
+
+
+def heredoc_delimiters(line):
+    """Return active (delimiter, strip_tabs) heredoc operators outside quotes and comments."""
+    delimiters = []
+    index = 0
+    length = len(line)
+    quote = None
+    while index < length:
+        char = line[index]
+        if quote == "'":
+            if char == "'":
+                quote = None
+            index += 1
+            continue
+        if quote == '"':
+            if char == "\\" and index + 1 < length:
+                index += 2
+                continue
+            if char == '"':
+                quote = None
+            index += 1
+            continue
+        if char == "\\" and index + 1 < length:
+            index += 2
+            continue
+        if char in {"'", '"'}:
+            quote = char
+            index += 1
+            continue
+        if char == "#" and (index == 0 or line[index - 1] in " \t;&|()"):
+            break
+        if line.startswith("<<", index):
+            if index + 2 < length and line[index + 2] == "<":
+                index += 3
+                continue
+            index += 2
+            strip_tabs = False
+            if index < length and line[index] == "-":
+                strip_tabs = True
+                index += 1
+            while index < length and line[index] in " \t":
+                index += 1
+            word = []
+            word_quote = None
+            while index < length:
+                ch = line[index]
+                if word_quote == "'":
+                    if ch == "'":
+                        word_quote = None
+                    else:
+                        word.append(ch)
+                    index += 1
+                elif word_quote == '"':
+                    if ch == "\\" and index + 1 < length:
+                        word.append(line[index + 1])
+                        index += 2
+                    elif ch == '"':
+                        word_quote = None
+                        index += 1
+                    else:
+                        word.append(ch)
+                        index += 1
+                elif ch == "\\" and index + 1 < length:
+                    word.append(line[index + 1])
+                    index += 2
+                elif ch in {"'", '"'}:
+                    word_quote = ch
+                    index += 1
+                elif ch in " \t;&|()<>":
+                    break
+                else:
+                    word.append(ch)
+                    index += 1
+            if word:
+                delimiters.append(("".join(word), strip_tabs))
+            continue
+        index += 1
+    return delimiters
+
+
 def script_references(path, text, workflow, shell, container):
-    heredoc = None
+    heredocs = []
     for raw in text.replace("\\\n", "").splitlines():
+        if heredocs:
+            delimiter, strip_tabs = heredocs[0]
+            candidate = raw.lstrip("\t") if strip_tabs else raw
+            if candidate == delimiter:
+                heredocs.pop(0)
+            continue
         line = raw.lstrip()
         if not line or line.startswith(("#", ";")):
-            continue
-        if heredoc is not None:
-            if line == heredoc:
-                heredoc = None
             continue
         if not (workflow or shell) and (match := COMMAND_FIELD.match(line)):
             instruction = match[0].strip()
             line = line[match.end():]
+            if instruction.startswith("Exec") and instruction.endswith("="):
+                line = SYSTEMD_EXEC_PREFIX.sub("", line, count=1)
             if container and instruction in {"RUN", "ENTRYPOINT", "CMD"} and line.startswith("["):
                 try:
                     words = json.loads(line)
@@ -495,7 +599,7 @@ def script_references(path, text, workflow, shell, container):
                 continue
         elif not (workflow or shell):
             if match := CONFIG_TARGET.fullmatch(line):
-                target = match[1].strip("'\"")
+                target = strip_config_comment(match[1]).rstrip(",").strip().strip("'\"")
                 if app := APP.fullmatch(target):
                     yield "module", app[1]
                 elif target.endswith(".py"):
@@ -505,8 +609,7 @@ def script_references(path, text, workflow, shell, container):
             if not path.is_relative_to("deploy") and path.name != "Makefile":
                 continue
 
-        if match := HEREDOC.search(line):
-            heredoc = match[1]
+        heredocs.extend(heredoc_delimiters(line))
         yield from command_references(line)
 
 

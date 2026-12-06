@@ -409,6 +409,66 @@ class StaticChecksTest(unittest.TestCase):
             [line for line in output.splitlines() if "missing relative target" in line],
         )
 
+    def test_shell_heredocs_ignore_quoted_markers_and_consume_multiple_bodies(self):
+        self.write("src/demo/__init__.py")
+        self.write("src/demo/entry.py")
+        self.write("src/demo/after.py")
+        self.write("src/demo/orphan.py")
+        self.write(
+            "deploy/quoted.sh",
+            '#!/bin/sh\necho "literal <<END"\npython -m demo.entry\n',
+        )
+        self.write(
+            "deploy/multi.sh",
+            "#!/bin/sh\n"
+            "cat <<FIRST <<SECOND\n"
+            "first body\n"
+            "FIRST\n"
+            "python -m demo.orphan\n"
+            "SECOND\n"
+            "python -m demo.after\n",
+        )
+        output = self.run_checks(expected=1)
+        self.assertIn("Unreached Python file: src/demo/orphan.py", output)
+        self.assertNotIn("src/demo/entry.py", output)
+        self.assertNotIn("src/demo/after.py", output)
+
+    def test_toml_root_with_trailing_comment_is_reachable(self):
+        self.write("src/demo/__init__.py")
+        self.write("src/demo/configured.py")
+        self.write(
+            "ops/worker.toml",
+            'module = "demo.configured" # worker implementation\n',
+        )
+        self.run_checks()
+
+    def test_systemd_prefixed_bare_interpreter_is_reachable(self):
+        self.write("src/demo/__init__.py")
+        self.write("src/demo/service.py")
+        self.write(
+            "deploy/demo.service",
+            "[Service]\nExecStart=-python3 -m demo.service\n",
+        )
+        self.run_checks()
+
+    def test_markdown_escaped_quote_and_multiline_titles_check_destinations(self):
+        self.write("docs/present.md")
+        self.write(
+            "docs/example.md",
+            '[ok](present.md "say \\"hi\\"")\n'
+            '[escaped](missing-escaped.md "say \\"hi\\"")\n'
+            '[multiline](missing-multiline.md "line one\n'
+            'line two")\n',
+        )
+        output = self.run_checks(expected=1)
+        self.assertEqual(
+            [
+                "  docs/example.md:2: missing relative target missing-escaped.md",
+                "  docs/example.md:3: missing relative target missing-multiline.md",
+            ],
+            [line for line in output.splitlines() if "missing relative target" in line],
+        )
+
     def test_runner_discovers_only_check_modules_and_reports_errors(self):
         runner = self.write("ops/ci/run_static_checks.py", track=False)
         shutil.copyfile(RUNNER, runner)
