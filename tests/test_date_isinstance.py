@@ -49,6 +49,21 @@ class DateIsinstanceTests(unittest.TestCase):
         self.assertEqual(len(findings), 1)
         self.assertTrue(findings[0].startswith("ops/example.py:1:"))
 
+    def test_datetime_guard_requires_a_single_bound_value(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = Path("src/example.py")
+            (root / path.parent).mkdir()
+            (root / path).write_text(
+                "isinstance(next(values), date) and not isinstance(next(values), datetime)\n"
+                "value = next(values)\n"
+                "isinstance(value, date) and not isinstance(value, datetime)\n",
+                encoding="utf-8",
+            )
+            findings = list(check(root, {path}))
+        self.assertEqual(len(findings), 1)
+        self.assertTrue(findings[0].startswith(f"{path}:1:"))
+
     def test_current_checkout(self):
         root = Path(__file__).resolve().parents[1]
         self.assertEqual(list(check(root, tracked_paths(root))), [])
