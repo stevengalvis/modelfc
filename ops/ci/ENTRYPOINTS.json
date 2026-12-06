@@ -1,0 +1,116 @@
+[
+  {
+    "file": "ops/bounded_worker/agents_idle_budget_probe.py",
+    "reason": "docs/agents-api-pilot/IDLE_BUDGET_PROBE.md documents the supervised probe command.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
+    "file": "ops/bounded_worker/bridge_entry.py",
+    "reason": "ops/bounded_worker/BRIDGE.md documents the dispatch and publication commands.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
+    "file": "ops/bounded_worker/linear_patch_entry.py",
+    "reason": "LINEAR_PATCH_EXPORT.md documents the manual patch export command.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
+    "file": "ops/bounded_worker/linear_pilot/launch.py",
+    "reason": "ops/bounded_worker/linear_pilot/INSTALL.md maps the service template launch.py to this source file.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
+    "file": "ops/bounded_worker/production_one_shot.py",
+    "reason": "ops/bounded_worker/PRODUCTION_STORAGE_ONE_SHOT.md documents the supervised one-shot command.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
+    "file": "ops/bounded_worker/storage_fixture_prepare.py",
+    "reason": "ops/bounded_worker/STORAGE_ACCEPTANCE.md documents the fixture preparation command.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
+    "file": "src/modelfc/corner_evaluation.py",
+    "reason": "README.md documents the corner backtest command.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
+    "file": "src/modelfc/corner_predict.py",
+    "reason": "DATA_REFRESH.md documents the manual forecast command.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
+    "file": "src/modelfc/corner_probability_report.py",
+    "reason": "README.md documents the saved-data probability report command.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
+    "file": "src/modelfc/corner_recency_experiment.py",
+    "reason": "README.md documents the offline recency experiment command.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
+    "file": "src/modelfc/corner_shot_experiment.py",
+    "reason": "README.md documents the offline shot experiment command.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
+    "file": "src/modelfc/corner_total_probability_report.py",
+    "reason": "EXPERIMENTS.md documents the total-corners probability report command.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
+    "file": "src/modelfc/oddspapi_research_metadata.py",
+    "reason": "docs/ODDSPAPI_RESEARCH_METADATA.md documents the operator command for research metadata.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
+    "file": "src/modelfc/offline_identity_audit.py",
+    "reason": "docs/SHARED_ODDS_OFFLINE_V2.md documents the offline identity audit command.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
+    "file": "src/modelfc/pl_corner_calibration.py",
+    "reason": "docs/EPL_CORNERS_PILOT_PACKET.md documents the calibration report command.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
+    "file": "src/modelfc/pl_evaluation_comparison.py",
+    "reason": "docs/EPL_CHRONOLOGICAL_EVALUATION.md documents the opt-in comparison command.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
+    "file": "src/modelfc/predict.py",
+    "reason": "README.md documents the standalone prediction command.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
+    "file": "src/modelfc/refresh_cadence.py",
+    "reason": "docs/AUTOMATIC_RESEARCH_SETTLEMENT.md documents the operator cadence inspection command.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
+    "file": "src/modelfc/season_summary.py",
+    "reason": "README.md documents the season summary command.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  }
+]
