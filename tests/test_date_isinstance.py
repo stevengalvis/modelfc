@@ -14,6 +14,7 @@ class DateIsinstanceTests(unittest.TestCase):
             "not isinstance(self.value, date) or isinstance(self.value, datetime)",
             "present and (isinstance(value, datetime.datetime) or not isinstance(value, datetime.date))",
             "not (isinstance(value, datetime.date) and not isinstance(value, datetime.datetime))",
+            "isinstance(value, date) and (other := date(2026, 9, 17)) and not isinstance(value, datetime)",
         ]
         unguarded = [
             "isinstance(value, date)",
@@ -23,6 +24,10 @@ class DateIsinstanceTests(unittest.TestCase):
             "isinstance(value, date) and isinstance(value, datetime)",
             "not isinstance(value, date) or (enabled and isinstance(value, datetime))",
             "not isinstance(value, date) | isinstance(value, datetime)",
+            "isinstance(value, date) and (value := date(2026, 9, 17)) and not isinstance(value, datetime)",
+            "not isinstance(value, datetime) and (value := datetime(2026, 9, 17)) and isinstance(value, date)",
+            "(isinstance(value, date) and (value := date(2026, 9, 17))) and not isinstance(value, datetime)",
+            "isinstance(value, date) and ((value := date(2026, 9, 17)) and not isinstance(value, datetime))",
         ]
         for expressions, should_flag in ((guarded, False), (unguarded, True)):
             for expression in expressions:

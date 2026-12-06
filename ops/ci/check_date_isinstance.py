@@ -3,7 +3,8 @@
 This is a syntactic check of boolean expressions. It recognizes the bare and
 datetime-qualified type names and does not resolve imports or track control flow.
 Guards can match names and attribute chains rooted in names. Attribute reads
-are assumed to be stable within the expression.
+are assumed to be stable within the expression. A possible assignment to the
+root name between checks prevents a match.
 """
 
 import ast
@@ -53,20 +54,31 @@ def _forced_by_datetime(node, subject, outcome):
     return outcome and _subject_path(_isinstance_subject(node, "datetime")) == subject
 
 
+def _rebinds(node, name):
+    return any(
+        isinstance(child, ast.NamedExpr) and child.target.id == name
+        for child in ast.walk(node)
+    )
+
+
 def _has_guard(node, subject, parents):
     # For a datetime, the date check starts true. Track that polarity through
     # negations and look for a sibling that blocks it from determining the result.
     outcome = True
     while (parent := parents.get(node)) is not None:
+        if _rebinds(node, subject[0]):
+            break
         if isinstance(parent, ast.UnaryOp) and isinstance(parent.op, ast.Not):
             outcome = not outcome
         elif isinstance(parent, ast.BoolOp):
-            if isinstance(parent.op, ast.And) == outcome and any(
-                _forced_by_datetime(sibling, subject, not outcome)
-                for sibling in parent.values
-                if sibling is not node
-            ):
-                return True
+            if isinstance(parent.op, ast.And) == outcome:
+                index = parent.values.index(node)
+                for siblings in (reversed(parent.values[:index]), parent.values[index + 1:]):
+                    for sibling in siblings:
+                        if _rebinds(sibling, subject[0]):
+                            break
+                        if _forced_by_datetime(sibling, subject, not outcome):
+                            return True
         else:
             break
         node = parent
