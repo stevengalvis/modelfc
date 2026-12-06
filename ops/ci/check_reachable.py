@@ -1,8 +1,9 @@
 """Check static reachability without importing application or worker code.
 
-Computed import names and paths are outside the graph. Operator commands
-documented in prose and commands using a pinned install layout can be listed in
-ENTRYPOINTS.json when they have no statically visible caller in the checkout.
+Computed module names and paths are outside the graph. Python API bindings
+must be unambiguous in the source file. Operator commands documented in prose
+and commands using a pinned install layout can be listed in ENTRYPOINTS.json
+when they have no statically visible caller in the checkout.
 """
 
 import ast
@@ -20,7 +21,8 @@ BASELINE = Path("ops/ci/reachable_baseline.json")
 ENTRYPOINTS = Path("ops/ci/ENTRYPOINTS.json")
 BOUNDED_WORKER = Path("ops/bounded_worker")
 MODULE = r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*"
-DOTTED_MODULE = re.compile(rf"{MODULE}\.{MODULE}")
+MODULE_NAME = re.compile(MODULE)
+PYTHON_COMMAND = re.compile(r"python(?:[23](?:\.\d+)?)?")
 APP = re.compile(rf"({MODULE}):{MODULE}")
 MODULE_COMMAND = re.compile(rf"(?<![\w./-])-m\s+['\"]?({MODULE})(?![\w./-])")
 TEXT_APP = re.compile(rf"(?<![\w./-])({MODULE}):{MODULE}(?![\w./-])")
@@ -106,12 +108,97 @@ def call_argument(call, position, keyword):
     return next((arg.value for arg in call.keywords if arg.arg == keyword), None)
 
 
-def call_name(call):
-    if isinstance(call.func, ast.Name):
-        return call.func.id
-    if isinstance(call.func, ast.Attribute):
-        return call.func.attr
+def source_bindings(nodes):
+    """Collect imports and simple assignments with a single binding per name."""
+    bindings = defaultdict(list)
+    for node in nodes:
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                name = alias.asname or alias.name.split(".")[0]
+                bindings[name].append(alias.name if alias.asname else name)
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                name = alias.asname or alias.name
+                value = f"{node.module}.{alias.name}" if not node.level else None
+                bindings[name].append(value)
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            bindings[node.id].append(node)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            bindings[node.name].append(None)
+        elif isinstance(node, ast.arg):
+            bindings[node.arg].append(None)
+        elif isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)) and node.name:
+            bindings[node.name].append(None)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            bindings[node.rest].append(None)
+    assigned = {
+        node.targets[0].id: node.value
+        for node in nodes
+        if isinstance(node, ast.Assign) and len(node.targets) == 1
+        and isinstance(node.targets[0], ast.Name)
+        and len(bindings[node.targets[0].id]) == 1
+    }
+    imports = {
+        name: values[0] for name, values in bindings.items()
+        if len(values) == 1 and isinstance(values[0], str)
+    }
+    if "__import__" not in bindings:
+        imports["__import__"] = "builtins.__import__"
+    return imports, assigned
+
+
+def qualified_name(node, imports):
+    if isinstance(node, ast.Name):
+        return imports.get(node.id, "")
+    if isinstance(node, ast.Attribute):
+        parent = qualified_name(node.value, imports)
+        if parent:
+            return f"{parent}.{node.attr}"
     return ""
+
+
+def launch_modules(call, api, assigned, imports):
+    exec_call = api in {"os.execv", "os.execve", "os.execvp", "os.execvpe"}
+    if exec_call:
+        argv = call_argument(call, 1, "args")
+    elif api in {
+        "subprocess.Popen", "subprocess.run", "subprocess.call",
+        "subprocess.check_call", "subprocess.check_output",
+    }:
+        argv = call_argument(call, 0, "args")
+    else:
+        return
+    if isinstance(argv, ast.Name):
+        argv = assigned.get(argv.id)
+    if not isinstance(argv, (ast.List, ast.Tuple)) or not argv.elts:
+        return
+    program = call_argument(call, 0, "path") if exec_call else argv.elts[0]
+    executable = literal(program)
+    if not PYTHON_COMMAND.fullmatch(Path(executable).name) and (
+        qualified_name(program, imports) != "sys.executable"
+    ):
+        # An interpreter chosen by the launcher may have a computed path.
+        if not exec_call or executable or program is None:
+            return
+    arguments = iter(argv.elts[1:])
+    for argument in arguments:
+        option = literal(argument)
+        if option == "-m":
+            target = next(arguments, None)
+            if isinstance(target, ast.Name):
+                target = assigned.get(target.id)
+            pending = [target]
+            while pending:
+                choice = pending.pop()
+                if isinstance(choice, ast.IfExp):
+                    pending.extend((choice.body, choice.orelse))
+                elif MODULE_NAME.fullmatch(literal(choice)):
+                    yield literal(choice)
+            return
+        if option in {"-W", "-X", "--check-hash-based-pycs"}:
+            next(arguments, None)
+        elif not option.startswith("-") or option in {"-", "-c", "--"}:
+            return
 
 
 def resolve_module(name, package):
@@ -152,16 +239,7 @@ def dynamic_modules(call, name, package):
 def python_references(tree, package):
     """Yield literal module names and paths referenced by this source file."""
     nodes = list(ast.walk(tree))
-    launches_module = any(literal(node) == "-m" for node in nodes)
-    aliases = {
-        alias.asname: alias.name
-        for node in nodes
-        if isinstance(node, ast.ImportFrom)
-        and node.level == 0
-        and node.module in {"importlib", "importlib.util", "runpy", "builtins"}
-        for alias in node.names
-        if alias.asname
-    }
+    imports, assigned = source_bindings(nodes)
     for node in nodes:
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -173,22 +251,21 @@ def python_references(tree, package):
                 for alias in node.names:
                     yield "module", f"{name}.{alias.name}"
         elif isinstance(node, ast.Call):
-            name = call_name(node)
-            name = aliases.get(name, name)
-            if name in {"import_module", "__import__", "run_module"}:
-                for target in dynamic_modules(node, name, package):
+            api = qualified_name(node.func, imports)
+            if api in {"importlib.import_module", "builtins.__import__", "runpy.run_module"}:
+                for target in dynamic_modules(node, api.rsplit(".", 1)[1], package):
                     yield "module", target
-            elif name == "spec_from_file_location":
+            elif api == "importlib.util.spec_from_file_location":
                 yield "path", literal(call_argument(node, 1, "location"))
-            elif name == "run_path":
+            elif api == "runpy.run_path":
                 yield "path", literal(call_argument(node, 0, "path_name"))
+            for target in launch_modules(node, api, assigned, imports):
+                yield "module", target
+                yield "module", f"{target}.__main__"
         elif isinstance(node, ast.Constant):
             value = literal(node)
             if match := APP.fullmatch(value):
                 yield "module", match[1]
-            elif launches_module and DOTTED_MODULE.fullmatch(value):
-                # Launchers can select a literal module before assembling argv.
-                yield "module", value
 
 
 def read_records(root, manifest):
@@ -233,7 +310,10 @@ def unreached_paths(root, paths, explicit_roots=()):
     # The manifests describe findings and operator overrides. Their filenames
     # are not launch references.
     for path in filter(is_entrypoint_text, paths - python_paths - {BASELINE, ENTRYPOINTS}):
-        text = (root / path).read_text(encoding="utf-8")
+        text = "\n".join(
+            line for line in (root / path).read_text(encoding="utf-8").splitlines()
+            if not line.lstrip().startswith(("#", ";"))
+        )
         for match in MODULE_COMMAND.finditer(text):
             pending.update(module_targets(match[1], modules))
             pending.update(modules.get(f"{match[1]}.__main__", ()))

@@ -87,16 +87,56 @@ class StaticChecksTest(unittest.TestCase):
             "__import__('demo', fromlist=['from_list'])\n"
             "spec_from_file_location('fixture', 'src/demo/file_loaded.py')\n"
             "runpy.run_path(path_name='script.py')\n"
+            "runpy.run_module('demo.run_module_target')\n"
+            "from subprocess import run as launch\n"
+            "from sys import executable\n"
+            "module = 'demo.launched' if enabled else 'demo.fallback'\n"
+            "launch([executable, '-B', '-m', module])\n"
             "app = 'demo.literal_app:app'\n",
         )
         for name in (
             "api", "configured", "shell", "ops_import", "main_import", "sibling",
             "dynamic", "relative", "builtin", "from_list", "file_loaded", "script",
-            "literal_app",
+            "literal_app", "launched", "fallback", "run_module_target",
         ):
             self.write(f"src/demo/{name}.py")
         self.write("ops/bounded_worker/probe.py")
         self.run_checks()
+
+    def test_examples_and_unrelated_python_literals_do_not_create_edges(self):
+        self.write(
+            ".github/workflows/test.yml",
+            "jobs: {}\n"
+            "# Example only: python -m demo.comment_only\n"
+            "  # Example only: python src/demo/comment_path.py\n",
+        )
+        self.write(
+            "src/demo/__main__.py",
+            "import os\n"
+            "import subprocess\n"
+            "from importlib import import_module as load\n"
+            "flag = '-m'\n"
+            "label = 'demo.label_only'\n"
+            "def import_module(name): pass\n"
+            "import_module('demo.fake_import')\n"
+            "custom.import_module('demo.fake_attribute')\n"
+            "def worker(load):\n"
+            "    load('demo.shadowed_import')\n"
+            "subprocess.run(['echo', '-m', 'demo.non_python'])\n"
+            "os.execv('/bin/echo', ['python', '-m', 'demo.fake_exec'])\n"
+            "subprocess.run(['python', 'script.py', '-m', 'demo.script_arg'])\n",
+        )
+        names = (
+            "comment_only", "comment_path", "fake_attribute", "fake_exec",
+            "fake_import", "label_only", "non_python", "script_arg", "shadowed_import",
+        )
+        for name in names:
+            self.write(f"src/demo/{name}.py")
+        output = self.run_checks(expected=1)
+        self.assertEqual(
+            [f"  Unreached Python file: src/demo/{name}.py" for name in names],
+            [line for line in output.splitlines() if "Unreached Python file:" in line],
+        )
 
     def test_baseline_stale_after_module_becomes_reachable_or_is_removed(self):
         self.write("src/demo/unused.py")
@@ -161,6 +201,34 @@ class StaticChecksTest(unittest.TestCase):
                 "  docs/example.md:14: missing relative target missing.md#heading",
                 "  docs/example.md:15: missing relative target other-missing.md",
                 "  docs/example.md:16: missing relative target last-missing.md",
+            ],
+            [line for line in output.splitlines() if "missing relative target" in line],
+        )
+
+    def test_markdown_container_fences_and_balanced_destinations(self):
+        self.write("docs/present(a(b)).md")
+        self.write(
+            "docs/example.md",
+            "> ```markdown\n"
+            "> [ignored](missing-inside-fence.md)\n"
+            "> ```\n"
+            "- > ~~~\n"
+            "  > [ignored](missing-in-list-quote.md)\n"
+            "  > ~~~\n"
+            "1. List item\n"
+            "   ```\n"
+            "   [ignored](missing-in-list.md)\n"
+            "   ```\n"
+            "> ```\n"
+            "> [ignored](missing-in-unclosed-quote.md)\n"
+            '[valid](present(a(b)).md "title") [broken](missing(a(b)).md)\n'
+            "[reference]: missing-ref(a(b(c))).md\n",
+        )
+        output = self.run_checks(expected=1)
+        self.assertEqual(
+            [
+                "  docs/example.md:13: missing relative target missing(a(b)).md",
+                "  docs/example.md:14: missing relative target missing-ref(a(b(c))).md",
             ],
             [line for line in output.splitlines() if "missing relative target" in line],
         )

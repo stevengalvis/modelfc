@@ -6,27 +6,62 @@ from urllib.parse import unquote, urlsplit
 
 
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
-DESTINATION = r"""(?:<([^<>\n]*)>|((?:\\.|[^\s()<>\\]|\((?:\\.|[^()\\])*\))+))"""
+QUOTE = re.compile(r"^ {0,3}>[ \t]?")
+LIST_ITEM = re.compile(r"^ {0,3}(?:[-+*]|[0-9]{1,9}[.)]) {1,4}(?=\S)")
 LABEL = r"(?<!\\)\[(?:\\.|[^\[\]\\\n]|\[[^\[\]\n]*\])*\]"
 SPACE = r"[ \t]*(?:\n[ \t]*)?"
-INLINE_LINK = re.compile(
-    LABEL + r"\(" + SPACE + DESTINATION
-    + r"""(?:[ \t\n]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?""" + SPACE + r"\)"
+INLINE_LINK = re.compile(LABEL + r"\(" + SPACE)
+REFERENCE = re.compile(r"^ {0,3}" + LABEL + ":" + SPACE, re.MULTILINE)
+ANGLE_DESTINATION = re.compile(r"<((?:\\.|[^<>\\\n])*)>")
+INLINE_END = re.compile(
+    r"""(?:[ \t\n]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?""" + SPACE + r"\)"
 )
-REFERENCE = re.compile(r"^ {0,3}" + LABEL + ":" + SPACE + DESTINATION, re.MULTILINE)
 CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
 SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 
 
+def container_line(line, containers):
+    """Strip the prefixes of continuing Markdown containers."""
+    active = []
+    for prefix in containers:
+        if prefix == ">":
+            quote = QUOTE.match(line)
+            if not quote:
+                break
+            line = line[quote.end():]
+        elif line.startswith(" " * prefix):
+            line = line[prefix:]
+        elif line.strip():
+            break
+        active.append(prefix)
+
+    continued = len(active) == len(containers)
+    return line, active, continued
+
+
 def prose_blocks(text):
     fence = None
+    containers = []
     lines = []
     for number, line in enumerate(text.splitlines(), 1):
-        marker = FENCE.match(line)
-        if fence:
+        content, active, continued = container_line(line, containers)
+        if fence and continued:
+            marker = FENCE.match(content)
             if marker and marker[1].startswith(fence) and not marker[2].strip():
                 fence = None
             continue
+        fence = None
+        containers = active
+        while True:
+            if quote := QUOTE.match(content):
+                containers.append(">")
+                content = content[quote.end():]
+            elif item := LIST_ITEM.match(content):
+                containers.append(item.end())
+                content = content[item.end():]
+            else:
+                break
+        marker = FENCE.match(content)
         if marker and (marker[1][0] == "~" or "`" not in marker[2]):
             if lines:
                 yield number - len(lines), "\n".join(lines)
@@ -34,20 +69,51 @@ def prose_blocks(text):
             fence = marker[1]
             continue
         # Keep code spans inside link labels and blank out link-like code.
-        lines.append(CODE_SPAN.sub(lambda match: " " * len(match[0]), line))
+        lines.append(CODE_SPAN.sub(lambda match: " " * len(match[0]), content))
     if lines:
         yield number + 1 - len(lines), "\n".join(lines)
+
+
+def parse_destination(block, start):
+    if block.startswith("<", start):
+        match = ANGLE_DESTINATION.match(block, start)
+        if match:
+            return match[1], match.end()
+        return "", start
+    depth = 0
+    end = start
+    while end < len(block):
+        char = block[end]
+        if char == "\\" and end + 1 < len(block) and not block[end + 1].isspace():
+            end += 2
+            continue
+        if char.isspace() or char in "<>":
+            break
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            if depth == 0:
+                break
+            depth -= 1
+        end += 1
+    if depth:
+        return "", start
+    return block[start:end], end
 
 
 def destinations(text):
     for first_line, block in prose_blocks(text):
         matches = sorted(
-            [*INLINE_LINK.finditer(block), *REFERENCE.finditer(block)],
-            key=lambda match: match.start(),
+            [(match.start(), match.end(), True) for match in INLINE_LINK.finditer(block)]
+            + [(match.start(), match.end(), False) for match in REFERENCE.finditer(block)]
         )
-        for match in matches:
-            number = first_line + block.count("\n", 0, match.start())
-            yield number, match[1] if match[1] is not None else match[2]
+        for start, destination_start, inline in matches:
+            value, end = parse_destination(block, destination_start)
+            if not value or (inline and not INLINE_END.match(block, end)):
+                continue
+            if not inline and end < len(block) and not block[end].isspace():
+                continue
+            yield first_line + block.count("\n", 0, start), value
 
 
 def check(root, paths):
