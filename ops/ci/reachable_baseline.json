@@ -1,0 +1,104 @@
+[
+  {
+    "file": "ops/bounded_worker/agents_backend.py",
+    "reason": "Legacy Agents backend has no current checkout caller. Legacy retirement is on hold while two live timers depend on pinned copies.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
+    "file": "ops/bounded_worker/agents_os_backend.py",
+    "reason": "Legacy Agents OS backend has no current checkout caller. Legacy retirement is on hold while two live timers depend on pinned copies.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
+    "file": "ops/bounded_worker/agents_preflight.py",
+    "reason": "Historical Agents proof command is outside the current checkout execution graph. Legacy retirement is on hold while two live timers depend on pinned copies.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
+    "file": "ops/bounded_worker/agents_repository_acceptance.py",
+    "reason": "Legacy supervised acceptance module has no current checkout caller. Legacy retirement is on hold while two live timers depend on pinned copies.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
+    "file": "ops/bounded_worker/linear_coding_queue.py",
+    "reason": "Legacy queue has been superseded by the bounded coding entrypoint. Legacy retirement is on hold while two live timers depend on pinned copies.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
+    "file": "ops/bounded_worker/linear_poll.py",
+    "reason": "Legacy status poll runs from a pinned installed release. Legacy retirement is on hold while two live timers depend on pinned copies.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
+    "file": "ops/bounded_worker/service_status.py",
+    "reason": "Legacy service status is retained with the pinned worker code. Legacy retirement is on hold while two live timers depend on pinned copies.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
+    "file": "ops/bounded_worker/storage_guard.py",
+    "reason": "Legacy pre-exec storage guard is retained for pinned worker deployments. Legacy retirement is on hold while two live timers depend on pinned copies.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
+    "file": "src/modelfc/acquisition_coverage.py",
+    "reason": "Offline acquisition coverage helper has no production caller.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
+    "file": "src/modelfc/acquisition_dry_run.py",
+    "reason": "Dry-run planning helper is only called by other unreached acquisition helpers or tests.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
+    "file": "src/modelfc/acquisition_replay.py",
+    "reason": "Acquisition replay helper has no operational entrypoint.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
+    "file": "src/modelfc/evaluation_records.py",
+    "reason": "Evaluation record helper has no reachable evaluation caller.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
+    "file": "src/modelfc/fixture_cache.py",
+    "reason": "Fixture cache is not wired into the production fixture lookup.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
+    "file": "src/modelfc/fixture_grounding.py",
+    "reason": "Fixture grounding adapter has no reachable caller.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
+    "file": "src/modelfc/fixture_resolution_api.py",
+    "reason": "Fixture response contract is used by unreached grounding code or tests.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
+    "file": "src/modelfc/pl_goals_outcomes.py",
+    "reason": "Saved goals outcome research helper has no operational entrypoint.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
+    "file": "src/modelfc/providers/sportmonks_saved.py",
+    "reason": "Saved Sportmonks adapter has no reachable caller.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  }
+]
