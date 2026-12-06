@@ -114,8 +114,8 @@ def main(argv=None):
                     e1_rows[0], today, config.max_age_days) != 'HEALTHY':
                 return 1
         return 0
-    except (ValueError, OSError, KeyError, TypeError) as error:
-        print(json.dumps({'status': 'REJECTED', 'reason': str(error)}))
+    except (ValueError, OSError, KeyError, TypeError):
+        print(json.dumps({'status': 'REJECTED', 'reason': 'CLI_INPUT_REJECTED'}))
         return 1
 
 

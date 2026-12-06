@@ -78,6 +78,26 @@ class MorningMainTests(unittest.TestCase):
                 self.assert_main({'status': status, 'provider_requests': 0}, 0,
                                  enabled=status != 'DISABLED')
 
+    def test_missing_policy_path_is_omitted_from_cli_output(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = root / 'config.json'
+            config.write_text(json.dumps({
+                'data_directory': str(root), 'leagues': ['E1'], 'max_age_days': 14,
+            }))
+            policy = root / 'private-morning-refresh-policy-missing.json'
+            result = subprocess.run(
+                [sys.executable, '-m', 'modelfc.morning_refresh', '--config', str(config),
+                 '--state-dir', str(root), '--policy', str(policy)],
+                capture_output=True, text=True, timeout=20,
+            )
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(json.loads(result.stdout), {
+            'status': 'REJECTED', 'reason': 'CLI_INPUT_REJECTED',
+        })
+        self.assertNotIn(str(policy), result.stdout)
+        self.assertNotIn(str(policy), result.stderr)
+
 
 class MorningTests(unittest.TestCase):
     def setUp(self):
