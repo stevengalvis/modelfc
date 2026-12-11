@@ -207,6 +207,42 @@ def summarize(report):
     return summary
 
 
+def inspect_readiness(report):
+    """Describe retained evidence at the scope of the successful inspection."""
+    state = report['state']
+    if 'events' in report:
+        # An incomplete fixture inspection has only checked the reservation.
+        complete = 'capture_state' in report
+        capture_evidence = 'PRESENT' if complete else 'UNKNOWN'
+        completion = 'PRESENT' if complete else 'PENDING'
+    else:
+        capture_evidence = 'MISSING'
+        completion = {'NO_RESERVATION': 'MISSING', 'HOLD': 'PENDING',
+                      'RECORDS_PRESENT': 'PRESENT'}[state]
+
+    fixture_result = 'UNKNOWN'
+    if state == 'MISSING_RESULT':
+        fixture_result = 'MISSING'
+    elif state == 'FINAL':
+        fixture_result = 'PRESENT'
+    elif state == 'PENDING':
+        events = report['events']
+        if events[-1]['transition']['kind'] == 'result':
+            fixture_result = 'PENDING'
+        elif all(event['transition']['kind'] != 'result' for event in events):
+            fixture_result = 'MISSING'
+
+    return {
+        'reservation': 'MISSING' if state == 'NO_RESERVATION' else 'PRESENT',
+        'candidate': 'PRESENT' if report.get('candidate_sha256') else capture_evidence,
+        'durability_receipt': 'PRESENT' if report.get('durability_receipt') else capture_evidence,
+        'runner_completion': completion,
+        'fixture_result': fixture_result,
+        'expected_event': {'PRESENT': 'PRESENT', 'ABSENT_NOT_RECONSTRUCTED': 'MISSING'}.get(
+            report.get('expected_event_state'), 'UNKNOWN'),
+    }
+
+
 def execute(args, result):
     require(len(args) == 2, 'USAGE')
     require(runner is not None, 'RUNTIME_DEPENDENCY_MISSING')
@@ -221,6 +257,8 @@ def execute(args, result):
         report = call(**kwargs)
         summary = summarize(report)
         require('state' in summary, 'RUNNER_FAILURE')
+        if action == 'inspect':
+            summary['readiness'] = inspect_readiness(report)
     except ResearchWriteUncertain:
         return uncertain(result)
     except BlockingIOError:
