@@ -207,6 +207,45 @@ def summarize(report):
     return summary
 
 
+def inspect_readiness(report):
+    """Describe retained evidence at the scope of the successful inspection."""
+    state = report['state']
+    if 'events' in report:
+        # An incomplete fixture inspection has only checked the reservation.
+        complete = 'capture_state' in report
+        capture_evidence = 'PRESENT' if complete else 'UNKNOWN'
+        completion = 'PRESENT' if complete else 'PENDING'
+    else:
+        capture_evidence = 'MISSING'
+        completion = {'NO_RESERVATION': 'MISSING', 'HOLD': 'PENDING',
+                      'RECORDS_PRESENT': 'PRESENT'}[state]
+
+    fixture_result = 'UNKNOWN'
+    if state == 'MISSING_RESULT':
+        fixture_result = 'MISSING'
+    elif state == 'FINAL':
+        fixture_result = 'PRESENT'
+    elif state == 'PENDING':
+        # A routine calendar update does not replace retained result evidence.
+        latest_result = next((event for event in reversed(report['events'])
+                              if event['transition']['kind'] == 'result'), None)
+        if latest_result is None:
+            fixture_result = 'MISSING'
+        else:
+            fixture_result = {'FINAL': 'PRESENT', 'PENDING': 'PENDING'}.get(
+                latest_result['state'], 'UNKNOWN')
+
+    return {
+        'reservation': 'MISSING' if state == 'NO_RESERVATION' else 'PRESENT',
+        'candidate': 'PRESENT' if report.get('candidate_sha256') else capture_evidence,
+        'durability_receipt': 'PRESENT' if report.get('durability_receipt') else capture_evidence,
+        'runner_completion': completion,
+        'fixture_result': fixture_result,
+        'expected_event': {'PRESENT': 'PRESENT', 'ABSENT_NOT_RECONSTRUCTED': 'MISSING'}.get(
+            report.get('expected_event_state'), 'UNKNOWN'),
+    }
+
+
 def execute(args, result):
     require(len(args) == 2, 'USAGE')
     require(runner is not None, 'RUNTIME_DEPENDENCY_MISSING')
@@ -221,6 +260,8 @@ def execute(args, result):
         report = call(**kwargs)
         summary = summarize(report)
         require('state' in summary, 'RUNNER_FAILURE')
+        if action == 'inspect':
+            summary['readiness'] = inspect_readiness(report)
     except ResearchWriteUncertain:
         return uncertain(result)
     except BlockingIOError:

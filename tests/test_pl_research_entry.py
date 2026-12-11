@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 
+from modelfc.__main__ import inspect_readiness
 from modelfc.acquisition_storage import encoded, fingerprint
 from tests import test_pl_history_readiness as fixtures
 from tests.test_pl_calendar import NOW
@@ -98,10 +99,17 @@ class ResearchEntryTests(unittest.TestCase):
                 for folder in (self.registry, self.destination) for p in folder.iterdir()}
 
     def test_module_inspects_empty_registry_and_rejects_identity_drift(self):
-        self.assertEqual(self.inspect()['state'], 'NO_RESERVATION')
+        inspected = self.inspect()
+        self.assertEqual(inspected['state'], 'NO_RESERVATION')
+        self.assertEqual(inspected['readiness'], dict(
+            reservation='MISSING', candidate='MISSING', durability_receipt='MISSING',
+            runner_completion='MISSING', fixture_result='UNKNOWN', expected_event='UNKNOWN'))
+        self.assertEqual(self.artifacts(), {})
         job = dict(self.common, action='inspect')
         job['registry'] = dict(job['registry'], inode=job['registry']['inode'] + 1)
-        self.assertEqual(self.invoke(job, status=2)['reason'], 'REGISTRY_REJECTED')
+        rejected = self.invoke(job, status=2)
+        self.assertEqual(rejected['reason'], 'REGISTRY_REJECTED')
+        self.assertNotIn('readiness', rejected)
         self.registry.rmdir()
         job['registry'] = self.common['registry']
         self.assertEqual(self.invoke(job, status=2)['reason'], 'REGISTRY_MISSING')
@@ -128,15 +136,20 @@ class ResearchEntryTests(unittest.TestCase):
         created = self.invoke(job, clock=NOW)
         self.assertEqual(created['state'], 'RECORDED')
         self.assertEqual(created['capture_state'], 'PAYLOAD_DURABLE_PRE_KICKOFF')
+        self.assertNotIn('readiness', created)
         before = self.artifacts()
         repeated = self.invoke(job, clock=NOW + timedelta(days=2))
         self.assertEqual(repeated['state'], 'EXISTING')
         self.assertEqual(repeated['candidate_sha256'], created['candidate_sha256'])
         inspected = self.inspect(fixture_id=str(self.fixture.payload['matches'][0]['id']))
         self.assertEqual((inspected['state'], inspected['event_count']), ('MISSING_RESULT', 0))
+        self.assertEqual(inspected['readiness'], dict(
+            reservation='PRESENT', candidate='PRESENT', durability_receipt='PRESENT',
+            runner_completion='PRESENT', fixture_result='MISSING', expected_event='UNKNOWN'))
         reconciliation = self.inspect()
         self.assertEqual(reconciliation['state'], 'RECORDS_PRESENT')
         self.assertEqual(reconciliation['candidate_sha256'], created['candidate_sha256'])
+        self.assertEqual(reconciliation['readiness'], dict(inspected['readiness'], fixture_result='UNKNOWN'))
         self.assertEqual(before, self.artifacts())
 
     def test_capture_failure_after_reservation_holds_original_operation(self):
@@ -146,17 +159,44 @@ class ResearchEntryTests(unittest.TestCase):
         before = self.artifacts()
         repeated = self.invoke(job, clock=NOW, status=3)
         self.assertEqual(repeated['state'], 'INCOMPLETE')
-        self.assertEqual(self.inspect()['artifact_state'], 'RESERVATION_ONLY')
+        inspected = self.inspect()
+        self.assertEqual(inspected['artifact_state'], 'RESERVATION_ONLY')
+        self.assertEqual(inspected['readiness'], dict(
+            reservation='PRESENT', candidate='MISSING', durability_receipt='MISSING',
+            runner_completion='PENDING', fixture_result='UNKNOWN', expected_event='UNKNOWN'))
+        fixture_id = str(self.fixture.payload['matches'][0]['id'])
+        self.assertEqual(self.inspect(fixture_id=fixture_id)['readiness'], dict(
+            inspected['readiness'], candidate='UNKNOWN', durability_receipt='UNKNOWN'))
         self.assertEqual(before, self.artifacts())
 
     def test_uncertain_append_reconciles_and_preserves_original_event(self):
+        self.check_append_inspection(None, None, 'PENDING', 'PENDING')
+
+    def test_calendar_update_preserves_latest_retained_result_readiness(self):
+        calendar = dict(state='PENDING', transition=dict(kind='calendar'))
+        final = dict(state='FINAL', transition=dict(kind='result'))
+        pending = dict(state='PENDING', transition=dict(kind='result'))
+        for events, expected in (
+            ([calendar], 'MISSING'),
+            ([final, calendar], 'PRESENT'),
+            ([pending, calendar], 'PENDING'),
+            ([final, pending, calendar], 'PENDING'),
+        ):
+            with self.subTest(events=events):
+                report = dict(state='PENDING', capture_state='PAYLOAD_DURABLE_PRE_KICKOFF', events=events)
+                self.assertEqual(inspect_readiness(report)['fixture_result'], expected)
+
+    def test_inspect_reports_retained_final_result(self):
+        self.check_append_inspection(0, 4, 'FINAL', 'PRESENT')
+
+    def check_append_inspection(self, home_corners, away_corners, event_state, result_readiness):
         captured = self.invoke(self.capture_job(), clock=NOW)
         intent = json.loads(next(self.registry.glob('intent-*')).read_bytes())['record']
         fixture = intent['fixtures'][0]
         at = NOW + timedelta(hours=7)
         receipt = encoded(dict(fixture=fixture, status='FINISHED', period='REGULATION',
                                completed_at=(at - timedelta(hours=1)).isoformat(), retrieved_at=at.isoformat(),
-                               home_goals=None, away_goals=None, home_corners=None, away_corners=None,
+                               home_goals=None, away_goals=None, home_corners=home_corners, away_corners=away_corners,
                                provider='synthetic-fixture', source_sha256='a' * 64))
         transition = dict(operation_id='original', fixture=fixture, candidate_sha256=captured['candidate_sha256'],
                           kind='result', source_sha256=fingerprint(receipt), previous=None, reason=None)
@@ -166,13 +206,20 @@ class ResearchEntryTests(unittest.TestCase):
                    reviewed_transition_sha256=reviewed, previous=None, reason=None)
         invalid = dict(job, evidence=self.save('invalid.json', b'[{}]'))
         self.assertEqual(self.invoke(invalid, status=2)['reason'], 'INVALID_JOB')
-        self.assertEqual(self.inspect(expected_transition_sha256=reviewed)['expected_event_state'],
-                         'ABSENT_NOT_RECONSTRUCTED')
+        absent = self.inspect(expected_transition_sha256=reviewed)
+        self.assertEqual(absent['expected_event_state'], 'ABSENT_NOT_RECONSTRUCTED')
+        self.assertEqual(absent['readiness']['expected_event'], 'MISSING')
         self.assertEqual(self.invoke(job, clock=at, fault='event', status=3)['state'], 'UNCERTAIN')
         before = self.artifacts()
         reconciled = self.inspect(expected_transition_sha256=reviewed)
         self.assertEqual((reconciled['expected_event_state'], reconciled['event_count']), ('PRESENT', 1))
+        self.assertEqual(reconciled['readiness']['expected_event'], 'PRESENT')
+        self.assertEqual(reconciled['readiness']['fixture_result'], 'UNKNOWN')
+        inspected = self.inspect(fixture_id=fixture['provider_fixture_id'])
+        self.assertEqual((inspected['state'], inspected['event_count']), (event_state, 1))
+        self.assertEqual(inspected['readiness']['fixture_result'], result_readiness)
         repeated = self.invoke(job, clock=at + timedelta(days=1))
-        self.assertEqual(repeated['state'], 'PENDING')
+        self.assertEqual(repeated['state'], event_state)
+        self.assertNotIn('readiness', repeated)
         self.assertEqual(reconciled['event_sha256'], repeated['event_sha256'])
         self.assertEqual(before, self.artifacts())
