@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 
+from modelfc.__main__ import inspect_readiness
 from modelfc.acquisition_storage import encoded, fingerprint
 from tests import test_pl_history_readiness as fixtures
 from tests.test_pl_calendar import NOW
@@ -170,6 +171,20 @@ class ResearchEntryTests(unittest.TestCase):
 
     def test_uncertain_append_reconciles_and_preserves_original_event(self):
         self.check_append_inspection(None, None, 'PENDING', 'PENDING')
+
+    def test_calendar_update_preserves_latest_retained_result_readiness(self):
+        calendar = dict(state='PENDING', transition=dict(kind='calendar'))
+        final = dict(state='FINAL', transition=dict(kind='result'))
+        pending = dict(state='PENDING', transition=dict(kind='result'))
+        for events, expected in (
+            ([calendar], 'MISSING'),
+            ([final, calendar], 'PRESENT'),
+            ([pending, calendar], 'PENDING'),
+            ([final, pending, calendar], 'PENDING'),
+        ):
+            with self.subTest(events=events):
+                report = dict(state='PENDING', capture_state='PAYLOAD_DURABLE_PRE_KICKOFF', events=events)
+                self.assertEqual(inspect_readiness(report)['fixture_result'], expected)
 
     def test_inspect_reports_retained_final_result(self):
         self.check_append_inspection(0, 4, 'FINAL', 'PRESENT')

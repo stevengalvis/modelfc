@@ -226,11 +226,14 @@ def inspect_readiness(report):
     elif state == 'FINAL':
         fixture_result = 'PRESENT'
     elif state == 'PENDING':
-        events = report['events']
-        if events[-1]['transition']['kind'] == 'result':
-            fixture_result = 'PENDING'
-        elif all(event['transition']['kind'] != 'result' for event in events):
+        # A routine calendar update does not replace retained result evidence.
+        latest_result = next((event for event in reversed(report['events'])
+                              if event['transition']['kind'] == 'result'), None)
+        if latest_result is None:
             fixture_result = 'MISSING'
+        else:
+            fixture_result = {'FINAL': 'PRESENT', 'PENDING': 'PENDING'}.get(
+                latest_result['state'], 'UNKNOWN')
 
     return {
         'reservation': 'MISSING' if state == 'NO_RESERVATION' else 'PRESENT',
