@@ -26,6 +26,10 @@ _LONDON = ZoneInfo("Europe/London")
 class CompletenessRejected(ValueError):
     """Fixed diagnostic only, never provider text or paths."""
 
+    def __init__(self, reason, *, calendar_stage=None):
+        super().__init__(reason)
+        self.calendar_stage = calendar_stage
+
 
 def _require(condition, reason="HISTORY_CALENDAR_REJECTED"):
     if not condition:
@@ -87,6 +91,7 @@ def parse_calendar(raw: bytes, *, as_of: datetime) -> HistoryCalendar:
     Source team IDs/names are bound explicitly by the reviewing operator, never
     inferred from another provider's IDs or fuzzy display-name matching.
     """
+    stage = "BUNDLE"
     try:
         _require(isinstance(raw, bytes) and 0 < len(raw) <= MAX_CALENDAR_BYTES)
         bundle = _json(raw)
@@ -94,28 +99,36 @@ def parse_calendar(raw: bytes, *, as_of: datetime) -> HistoryCalendar:
             "version", "source", "retrieved_at", "team_bindings", "payload"})
         _require(type(bundle["version"]) is int and bundle["version"] == 1
                  and bundle["source"] == "football-data.org")
+        stage = "RETRIEVAL_TIME"
         retrieved = _time(bundle["retrieved_at"])
         _require(timedelta(0) <= utc(as_of)-retrieved <= MAX_CALENDAR_AGE,
                  "HISTORY_CALENDAR_STALE")
         _require(isinstance(bundle["payload"], str))
         source = bundle["payload"].encode("utf-8")
+        stage = "PAYLOAD_JSON"
         value = _json(source)
+        stage = "SEASON_FILTER"
         _require(isinstance(value, dict) and isinstance(value.get("filters"), dict))
         filters = value["filters"]
         _require(set(filters) <= {"season", "permission"} and "season" in filters)
         year = retrieved.year if retrieved.month >= 7 else retrieved.year-1
         _require(str(filters["season"]) == str(year) and not isinstance(filters["season"], bool))
+        stage = "COMPETITION"
         _require(value["competition"]["code"] == "ELC"
                  and value["competition"]["type"] == "LEAGUE"
                  and type(value["competition"]["id"]) is int and value["competition"]["id"] > 0)
+        stage = "TEAM_BINDINGS"
         teams = validate_calendar_bindings(bundle["team_bindings"])
+        stage = "FIXTURE_COUNT"
         rows = value["matches"]
         _require(isinstance(rows, list) and len(rows) == len(_NAMES)*(len(_NAMES)-1),
                  "HISTORY_CALENDAR_INCOMPLETE")
+        stage = "SUMMARY_COUNT"
         _require(type(value["resultSet"]["count"]) is int and value["resultSet"]["count"] == len(rows))
         matches, ids, pairs = [], set(), set()
         start, end = date(year, 7, 1), date(year+1, 7, 1)
         for row in rows:
+            stage = "FIXTURE_IDENTITY"
             identity = row["id"]
             kickoff = _time(row["utcDate"])
             day = kickoff.astimezone(_LONDON).date()
@@ -126,6 +139,7 @@ def parse_calendar(raw: bytes, *, as_of: datetime) -> HistoryCalendar:
                      and row["stage"] == "REGULAR_SEASON"
                      and start <= date.fromisoformat(row["season"]["startDate"]) <= day
                      < end and day <= date.fromisoformat(row["season"]["endDate"]))
+            stage = "FIXTURE_TEAMS"
             sides = []
             for side in ("homeTeam", "awayTeam"):
                 team = row[side]
@@ -134,12 +148,15 @@ def parse_calendar(raw: bytes, *, as_of: datetime) -> HistoryCalendar:
                 sides.append(teams[team["id"]][1])
             pair = tuple(sides)
             _require(pair[0] != pair[1] and pair not in pairs)
+            stage = "MATCHDAY"
             matchday = row["matchday"]
             _require(type(matchday) is int and 1 <= matchday <= 46)
+            stage = "FIXTURE_STATUS"
             status = row["status"]
             _require(status in _STATUSES)
             if status in {"IN_PLAY", "PAUSED", "SUSPENDED"}:
                 _require(kickoff <= retrieved)
+            stage = "FIXTURE_SCORE"
             score = row["score"]["fullTime"]
             goals = (score["home"], score["away"])
             if status == "FINISHED":
@@ -151,12 +168,14 @@ def parse_calendar(raw: bytes, *, as_of: datetime) -> HistoryCalendar:
             matches.append(CalendarMatch(identity, kickoff, day, matchday, *sides, status, goals))
         # Each round is a complete partition of the verified season roster.
         # Range checks alone allow arbitrary relabelling to hide prior results.
+        stage = "MATCHDAY_PARTITION"
         for matchday in range(1, 47):
             members = [m for m in matches if m.matchday == matchday]
             participants = [team for m in members for team in (m.home, m.away)]
             _require(len(members) == len(_NAMES)//2 and set(participants) == _NAMES
                      and len(participants) == len(set(participants)),
                      "HISTORY_CALENDAR_MATCHDAY_REJECTED")
+        stage = "SUMMARY_PLAYED"
         played = value["resultSet"]["played"]
         finished_count = sum(m.status == "FINISHED" for m in matches)
         # football-data.org's summary resultSet.played can undercount FINISHED rows
@@ -165,10 +184,11 @@ def parse_calendar(raw: bytes, *, as_of: datetime) -> HistoryCalendar:
         _require(type(played) is int and 0 <= played <= finished_count)
         return HistoryCalendar(hashlib.sha256(raw).hexdigest(), hashlib.sha256(source).hexdigest(),
                                retrieved, year, tuple(sorted(matches, key=lambda m: (m.day, m.fixture_id))))
-    except CompletenessRejected:
+    except CompletenessRejected as error:
+        error.calendar_stage = stage
         raise
     except (ValueError, KeyError, TypeError, AttributeError, UnicodeError, OverflowError):
-        raise CompletenessRejected("HISTORY_CALENDAR_REJECTED") from None
+        raise CompletenessRejected("HISTORY_CALENDAR_REJECTED", calendar_stage=stage) from None
 
 
 def matchweek_start(calendar: HistoryCalendar, *, competition, kickoff, home, away):
