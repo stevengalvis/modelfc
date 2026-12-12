@@ -6,7 +6,7 @@ import json
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from modelfc.history_completeness import MAX_CALENDAR_BYTES, parse_calendar
+from modelfc.history_completeness import CompletenessRejected, MAX_CALENDAR_BYTES, parse_calendar
 
 
 URL = "https://api.football-data.org/v4/competitions/ELC/matches"
@@ -34,16 +34,21 @@ def bundle(payload: bytes, *, retrieved_at: datetime, team_bindings) -> bytes:
     if not isinstance(payload, bytes) or not 0 < len(payload) <= MAX_CALENDAR_BYTES:
         raise CalendarFetchRejected("CALENDAR_RESPONSE_SIZE_REJECTED")
     try:
-        payload.decode("utf-8")
+        decoded = payload.decode("utf-8")
         value = {"version": 1, "source": "football-data.org",
                  "retrieved_at": retrieved_at.astimezone(timezone.utc).isoformat(),
-                 "team_bindings": team_bindings, "payload": payload.decode("utf-8")}
+                 "team_bindings": team_bindings, "payload": decoded}
         raw = json.dumps(value, sort_keys=True, separators=(",", ":"),
                          allow_nan=False).encode()
+    except UnicodeError:
+        raise CalendarFetchRejected("CALENDAR_RESPONSE_REJECTED_ENCODING") from None
+    except (TypeError, ValueError):
+        raise CalendarFetchRejected("CALENDAR_RESPONSE_REJECTED_BUNDLE") from None
+    try:
         parse_calendar(raw, as_of=retrieved_at)
-        return raw
-    except (UnicodeError, TypeError, ValueError):
-        raise CalendarFetchRejected("CALENDAR_RESPONSE_REJECTED") from None
+    except CompletenessRejected as error:
+        raise CalendarFetchRejected(f"CALENDAR_RESPONSE_REJECTED_{error.calendar_stage}") from None
+    return raw
 
 
 class FootballDataCalendarClient:
