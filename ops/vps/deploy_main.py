@@ -29,6 +29,9 @@ REMOTE = "https://github.com/stevengalvis/modelfc.git"
 ROOT = Path("/srv/modelfc")
 RELEASES = ROOT / "releases"
 CURRENT = ROOT / "current"
+PREVIOUS = ROOT / "previous"
+SYSTEMD_UNIT_DIR = Path("/etc/systemd/system")
+DEFAULT_RETAIN_RELEASES = 5
 CONTROL = Path("/var/lib/modelfc-deploy")
 REPORTS = CONTROL / "reports"
 STATE = Path("/root/modelfc-state")
@@ -1360,6 +1363,87 @@ def report(sha):
                 state_boundary_enforced=False, reason="INVALID_REQUEST")
 
 
+def _release_id_name(value, *, releases=RELEASES):
+    if value is None:
+        return None
+    name = value.name if isinstance(value, Path) else str(value)
+    return name if RELEASE_ID.fullmatch(name) else None
+
+
+def systemd_referenced_releases(*, releases=RELEASES, unit_dir=SYSTEMD_UNIT_DIR):
+    """Return release directory names referenced by systemd unit/drop-in files, or None on read failure."""
+    referenced = set()
+    try:
+        if not unit_dir.is_dir():
+            return None
+        prefix = re.escape(str(releases).rstrip("/")) + r"/([0-9a-f]{40}-[0-9a-f]{12})(?![0-9a-f-])"
+        pattern = re.compile(prefix)
+        for entry in unit_dir.iterdir():
+            files = []
+            if entry.is_file():
+                files.append(entry)
+            elif entry.is_dir() and entry.name.endswith(".d"):
+                files.extend(p for p in entry.iterdir() if p.is_file())
+            for unit_file in files:
+                text = unit_file.read_text(encoding="utf-8", errors="ignore")
+                for match in pattern.finditer(text):
+                    referenced.add(match.group(1))
+    except OSError:
+        return None
+    return referenced
+
+
+def prune_releases(*, releases=RELEASES, current=CURRENT, previous=None,
+                   keep=DEFAULT_RETAIN_RELEASES, protected=(),
+                   unit_dir=SYSTEMD_UNIT_DIR):
+    """Remove retired ModelFC releases beyond keep while preserving active, rollback, pinned, and systemd-referenced releases."""
+    if not isinstance(keep, int) or isinstance(keep, bool) or keep < 1:
+        raise ValueError("invalid_keep_count")
+    if releases.is_symlink() or not releases.is_dir():
+        return []
+    systemd_refs = systemd_referenced_releases(releases=releases, unit_dir=unit_dir)
+    if systemd_refs is None:
+        # Fail closed: never prune if systemd unit references could not be inspected.
+        return []
+
+    pinned = set(systemd_refs)
+    active, _ = current_release(current=current, releases=releases)
+    if active is not None:
+        pinned.add(active.name)
+    prev_name = _release_id_name(previous, releases=releases)
+    if prev_name is not None:
+        pinned.add(prev_name)
+    prev_link = releases.parent / "previous"
+    if prev_link.is_symlink():
+        try:
+            target = prev_link.resolve()
+            if target.parent == releases.resolve() and RELEASE_ID.fullmatch(target.name):
+                pinned.add(target.name)
+        except OSError:
+            return []
+    for item in protected:
+        name = _release_id_name(item, releases=releases)
+        if name is not None:
+            pinned.add(name)
+
+    candidates = []
+    for entry in releases.iterdir():
+        if entry.is_symlink() or not entry.is_dir() or RELEASE_ID.fullmatch(entry.name) is None:
+            continue
+        candidates.append((entry.lstat().st_mtime, entry.name, entry))
+    candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    for _, name, _ in candidates[:keep]:
+        pinned.add(name)
+
+    pruned = []
+    for _, name, path in candidates:
+        if name in pinned:
+            continue
+        shutil.rmtree(path)
+        pruned.append(name)
+    return pruned
+
+
 def deploy(sha, *, root=ROOT, releases=RELEASES, current=CURRENT, control=CONTROL,
            remote=REMOTE, check_boundary=boundary, test_runner=None, tip_reader=None):
     value = report(sha)
@@ -1446,6 +1530,10 @@ def deploy(sha, *, root=ROOT, releases=RELEASES, current=CURRENT, control=CONTRO
                 _, value["final_sha"] = current_release(current=current, releases=releases)
             value.update(status="PASS", reason="OK", final_sha=sha,
                          promotion_status="PROMOTED")
+            try:
+                prune_releases(releases=releases, current=current, previous=active)
+            except (OSError, Failure, ValueError):
+                pass
     except Failure as error:
         value.update(status="FAIL", reason=error.code)
         if error.code == "SUPERSEDED":
