@@ -3319,5 +3319,113 @@ class TestTimingProgress(unittest.TestCase):
         self.assertLessEqual(len(json.dumps(report).encode("ascii"))+1, deploy.DIAGNOSTIC_LIMIT)
 
 
+
+class BoundedReleaseRetentionTests(unittest.TestCase):
+    def _make_release(self, releases, sha_char, suffix, mtime):
+        name = f"{sha_char * 40}-{suffix}"
+        d = releases / name
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "marker.txt").write_text(name)
+        os.utime(d, (mtime, mtime))
+        return d
+
+    def _fake_head(self, path):
+        return path.name.split("-")[0]
+
+    def test_prune_releases_preserves_active_rollback_pinned_and_systemd_referenced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "modelfc"
+            releases = root / "releases"
+            releases.mkdir(parents=True)
+            units = Path(tmp) / "systemd"
+            units.mkdir()
+            dropin = units / "modelfc-extra.service.d"
+            dropin.mkdir()
+
+            active = self._make_release(releases, "a", "000000000001", 1700000010)
+            rollback = self._make_release(releases, "b", "000000000002", 1700000001)
+            pinned = self._make_release(releases, "c", "000000000003", 1700000002)
+            unit_ref = self._make_release(releases, "d", "000000000004", 1700000003)
+            dropin_ref = self._make_release(releases, "e", "000000000005", 1700000004)
+            recent_keep = self._make_release(releases, "f", "000000000006", 1700000009)
+            old_1 = self._make_release(releases, "1", "000000000007", 1700000005)
+            old_2 = self._make_release(releases, "2", "000000000008", 1700000006)
+
+            current = root / "current"
+            current.symlink_to(active)
+            (root / "previous").symlink_to(rollback)
+            (units / "modelfc-epl-prepare.service").write_text(f"[Service]\nWorkingDirectory={unit_ref}\n")
+            (dropin / "10-override.conf").write_text(f"[Service]\nReadOnlyPaths={dropin_ref}\n")
+
+            with patch.object(deploy, "head", side_effect=self._fake_head):
+                pruned = deploy.prune_releases(
+                    releases=releases, current=current, keep=2,
+                    protected=(pinned.name,), unit_dir=units,
+                )
+            self.assertEqual(set(pruned), {old_1.name, old_2.name})
+            for kept in (active, rollback, pinned, unit_ref, dropin_ref, recent_keep):
+                self.assertTrue(kept.is_dir(), f"expected kept: {kept.name}")
+            for gone in (old_1, old_2):
+                self.assertFalse(gone.exists(), f"expected pruned: {gone.name}")
+
+    def test_prune_releases_fails_closed_when_systemd_dir_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "modelfc"
+            releases = root / "releases"
+            releases.mkdir(parents=True)
+            active = self._make_release(releases, "a", "000000000001", 1700000010)
+            old = self._make_release(releases, "1", "000000000002", 1700000001)
+            current = root / "current"
+            current.symlink_to(active)
+
+            with patch.object(deploy, "head", side_effect=self._fake_head):
+                pruned = deploy.prune_releases(
+                    releases=releases, current=current, keep=1,
+                    unit_dir=Path(tmp) / "nonexistent-systemd",
+                )
+            self.assertEqual(pruned, [])
+            self.assertTrue(old.is_dir())
+
+    def test_deploy_invokes_bounded_prune_after_promotion(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "modelfc"
+            releases = root / "releases"
+            control = Path(tmp) / "control"
+            releases.mkdir(parents=True)
+            control.mkdir(parents=True)
+            active = self._make_release(releases, "a", "000000000001", 1700000001)
+            candidate = self._make_release(releases, "b", "000000000002", 1700000002)
+            current = root / "current"
+            current.symlink_to(active)
+
+            calls = []
+            def fake_promote(cand, sha, *, current, releases, on_publish_attempt=None):
+                if on_publish_attempt:
+                    on_publish_attempt()
+                current.unlink()
+                current.symlink_to(cand)
+
+            with patch.object(deploy, "head", side_effect=self._fake_head), \
+                 patch.object(deploy, "recover_service"), \
+                 patch.object(deploy, "storage_preflight"), \
+                 patch.object(deploy, "create_release", return_value=(candidate, "b" * 40)), \
+                 patch.object(deploy, "verify_source"), \
+                 patch.object(deploy, "dependencies", return_value="OK"), \
+                 patch.object(deploy, "verify_venv_size"), \
+                 patch.object(deploy, "promote", side_effect=fake_promote), \
+                 patch.object(deploy, "adopt_api"), \
+                 patch.object(deploy, "prune_releases", side_effect=lambda **kw: calls.append(kw) or []) as mock_prune:
+                res = deploy.deploy(
+                    "b" * 40, root=root, releases=releases, current=current, control=control,
+                    check_boundary=lambda: None, test_runner=lambda c, s: 12,
+                    tip_reader=lambda r: "b" * 40,
+                )
+            self.assertEqual(res["status"], "PASS")
+            self.assertEqual(res["promotion_status"], "PROMOTED")
+            self.assertEqual(mock_prune.call_count, 1)
+            self.assertEqual(calls[0]["previous"], active)
+            self.assertEqual(calls[0]["releases"], releases)
+            self.assertEqual(calls[0]["current"], current)
+
 if __name__ == "__main__":
     unittest.main()
