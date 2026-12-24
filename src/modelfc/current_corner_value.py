@@ -20,6 +20,8 @@ _OFFER_FIELDS = (
 
 def read(state_dir: Path) -> dict[str, Any]:
     """Keep the reader's eligibility and order while narrowing the presentation."""
+    if not state_dir.is_dir():
+        raise OSError("Recommendation storage unavailable")
     ranked = corner_prospective_read.read_recommendations(state_dir)
     now = datetime.now(timezone.utc)
     local_timezone = ZoneInfo(_TIMEZONE)

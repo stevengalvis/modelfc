@@ -27,7 +27,7 @@ def offer(target_id, kickoff, **overrides):
 
 class CurrentCornerValueTests(unittest.TestCase):
     def setUp(self):
-        self.state = Path("/unused")
+        self.state = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.reader = self.enterContext(patch.object(value.corner_prospective_read, "read_recommendations"))
         clock = self.enterContext(patch.object(value, "datetime", wraps=datetime))
         clock.now.return_value = datetime.fromisoformat("2026-07-12T01:00:00+00:00")
@@ -70,5 +70,6 @@ class CurrentCornerValueReadOnlyTests(unittest.TestCase):
     def test_missing_state_remains_absent(self):
         with tempfile.TemporaryDirectory() as directory:
             state = Path(directory) / "state"
-            self.assertEqual(value.read(state)["status"], "NO_QUALIFYING_OFFER")
+            with self.assertRaises(OSError):
+                value.read(state)
             self.assertFalse(state.exists())

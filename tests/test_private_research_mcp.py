@@ -58,6 +58,7 @@ class PrivateResearchMcpTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(tool.input_schema['properties']['snapshot_id']['maxLength'], 32)
 
     async def test_current_corner_value_empty_invalid_arguments_and_read_failure(self):
+        Path(self.state).mkdir(parents=True, exist_ok=True)
         async with Client(adapter.build_server(self.state)) as client:
             with patch.object(corner_prospective_read, 'read_recommendations', return_value=[]) as read:
                 result = await client.call_tool('current_corner_value')
