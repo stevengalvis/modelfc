@@ -1,4 +1,5 @@
 """Offline regulation-time totals research. No acquisition, storage or activation."""
+from collections import Counter
 from dataclasses import dataclass, asdict
 from datetime import date, datetime, timedelta
 import math
@@ -320,10 +321,20 @@ def settle(frozen, result, *, line):
 def readiness(evidence, *, as_of):
     """Report original gates without promoting BTTS/corner acceptance to totals."""
     base = five_league_report(evidence, as_of=as_of)
+    history_states = Counter()
+    calendar_states = Counter()
     for league in base['leagues']:
         goals = league['markets']['btts']['gates']['history']
-        league['markets']['goal_totals'] = {'capability': VERSION, 'history': goals,
+        totals = {'capability': VERSION, 'history': goals,
             'calendar': league['markets']['btts']['gates']['calendar'],
             'model': 'RESEARCH_ONLY', 'reason': 'TOTALS_LEAGUE_CALIBRATION_REQUIRED',
             'odds': 'NOT_ASSESSED', 'validated': False, 'live': False}
+        league['markets']['goal_totals'] = totals
+        history_states[totals['history']['state']] += 1
+        calendar_states[totals['calendar']['state']] += 1
+    base['goal_totals_summary'] = {
+        'league_count': len(base['leagues']),
+        'history_states': dict(history_states),
+        'calendar_states': dict(calendar_states),
+    }
     return base
