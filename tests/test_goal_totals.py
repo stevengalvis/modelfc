@@ -131,6 +131,31 @@ class TotalsTests(unittest.TestCase):
             with self.assertRaises(ValueError,msg=change):t.consume(f,s,binding_raw=b,binding_sha256=fingerprint(b),line=4.5,as_of=NOW)
         with self.assertRaises(ValueError): t.consume(f,saved,binding_raw=binding,binding_sha256=fingerprint(binding),line=4.5,as_of=NOW+timedelta(minutes=16))
 
+    def test_regulation_settlement_on_both_sides_of_each_half_goal_line(self):
+        forecast = frozen()
+        kickoff = forecast.fixture.kickoff
+        cases = (
+            (1.5, 0, 1, False),
+            (1.5, 1, 1, True),
+            (2.5, 1, 1, False),
+            (2.5, 1, 2, True),
+            (3.5, 1, 2, False),
+            (3.5, 3, 1, True),
+            (4.5, 3, 1, False),
+            (4.5, 2, 3, True),
+        )
+        for line, home, away, expected_over in cases:
+            with self.subTest(line=line, home=home, away=away):
+                result = t.GoalObservation(
+                    forecast.fixture, home, away, kickoff + timedelta(hours=2),
+                    kickoff + timedelta(hours=3), 'd' * 64,
+                )
+                record = json.loads(t.settle(forecast, result, line=line))
+                self.assertIs(record['over_won'], expected_over)
+                self.assertEqual(record['line'], line)
+                self.assertEqual(record['period'], 'REGULATION')
+                self.assertIsNone(record['priced_return'])
+
     def test_immutable_regulation_settlement_separate_from_prices(self):
         f=frozen(); result=t.GoalObservation(f.fixture,3,2,f.fixture.kickoff+timedelta(hours=2),
                 f.fixture.kickoff+timedelta(hours=3),'d'*64)
