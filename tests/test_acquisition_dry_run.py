@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from modelfc.acquisition_dry_run import preview, preview_from_control
-from modelfc.acquisition_planner import LEAGUES, Fixture, Obligation
+from modelfc.acquisition_planner import LEAGUES, Batch, Fixture, Obligation, Plan
 from tests.oddspapi_inventory_fixtures import NOW
 
 
@@ -44,13 +44,64 @@ class PreviewTests(unittest.TestCase):
         b=self.call(c, enabled=['MLS','I1','SP1','E0','E1'], reserved=2)
         self.assertEqual(a,b); self.assertEqual(json.dumps(c),before)
 
+    def test_demand_by_competition_shared_completed_idle_and_ordered(self):
+        c = calendar()
+        e1 = c['competitions']['E1']
+        e1.extend(dict(e1[0], fixture_id=fid,
+                       kickoff_utc=(NOW+timedelta(hours=hours)).isoformat())
+                  for fid, hours in [('z-pending', 22), ('a-pending', 26), ('outside', 28)])
+        c['competitions']['E0'] = []
+        done = (Obligation(Fixture('E1', 18, 'E1', NOW+timedelta(hours=24))),)
+        result = self.call(c, enabled=['MLS', 'E1', 'E0'], completed=done, reserved=180)
+        summary = result['demand_by_competition']
+        self.assertEqual(list(summary), ['E0', 'E1', 'MLS'])
+        self.assertEqual(summary['E0'], {'pending_fixture_ids': [], 'obligation_count': 0,
+                                         'batch_count': 0, 'shared_batch_count': 0})
+        self.assertEqual(summary['E1'], {'pending_fixture_ids': ['a-pending', 'z-pending'],
+                                         'obligation_count': 2, 'batch_count': 1,
+                                         'shared_batch_count': 1})
+        self.assertEqual(summary['MLS'], {'pending_fixture_ids': ['MLS'], 'obligation_count': 1,
+                                          'batch_count': 1, 'shared_batch_count': 1})
+        self.assertEqual(result['reason'], 'CAPACITY_EXHAUSTED')
+        self.assertEqual((result['request_demand'], result['observed_remaining']), (1, 0))
+        e1.reverse()
+        repeated = self.call(c, enabled=['E0', 'MLS', 'E1'], completed=done, reserved=0)
+        self.assertEqual(repeated['demand_by_competition'], summary)
+        self.assertEqual(repeated['request_demand'], result['request_demand'])
+        self.assertEqual(self.call(enabled=[])['demand_by_competition'], {})
+
+    def test_demand_counts_batches_and_unique_fixtures_from_obligations(self):
+        e1 = Obligation(Fixture('E1', 18, 'z', NOW+timedelta(hours=24)))
+        e1_other = Obligation(Fixture('E1', 18, 'a', NOW+timedelta(hours=24)))
+        mls = Obligation(Fixture('MLS', 242, 'm', NOW+timedelta(hours=24)))
+        # Sharing follows obligation leagues, even if tournament IDs alone differ.
+        plan = Plan(NOW, (Batch((18, 242), (e1, e1_other)),
+                          Batch((18,), (e1, mls))), ())
+        with patch('modelfc.acquisition_dry_run.plan_acquisition', return_value=plan):
+            result = self.call(enabled=['MLS', 'E1'])
+        self.assertEqual(result['demand_by_competition'], {
+            'E1': {'pending_fixture_ids': ['a', 'z'], 'obligation_count': 3,
+                   'batch_count': 2, 'shared_batch_count': 1},
+            'MLS': {'pending_fixture_ids': ['m'], 'obligation_count': 1,
+                    'batch_count': 1, 'shared_batch_count': 1},
+        })
+        self.assertEqual(result['request_demand'], 2)
+
     def test_completed_and_rescheduled_obligations(self):
         done=tuple(Obligation(Fixture(l.competition,l.tournament_id,l.competition,
                                      NOW+timedelta(hours=24))) for l in LEAGUES)
         r=self.call(completed=done)
         self.assertEqual(r['request_demand'],0)
+        self.assertEqual(r['demand_by_competition'], {
+            league.competition: {'pending_fixture_ids': [], 'obligation_count': 0,
+                                 'batch_count': 0, 'shared_batch_count': 0}
+            for league in LEAGUES})
         c=calendar(); c['competitions']['MLS'][0]['kickoff_utc']=(NOW+timedelta(hours=25)).isoformat()
-        self.assertEqual(self.call(c,completed=done)['batches'][0]['tournament_ids'],[242])
+        rescheduled = self.call(c,completed=done)
+        self.assertEqual(rescheduled['batches'][0]['tournament_ids'],[242])
+        self.assertEqual(rescheduled['demand_by_competition']['MLS'], {
+            'pending_fixture_ids': ['MLS'], 'obligation_count': 1,
+            'batch_count': 1, 'shared_batch_count': 0})
 
     def test_missing_stale_and_contradictory_calendar_rejected(self):
         for change in ('missing','stale','future','identity','duplicate'):
