@@ -31,6 +31,23 @@ def preview(calendar_raw, *, calendar_sha256, enabled_competitions, as_of,
         raise ValueError('RESERVED_OBSERVATION_REJECTED')
     calendar, _ = _calendar(calendar_raw, now, enabled)
     plan = plan_acquisition(calendar, as_of=now, completed=completed, leagues=registry)
+    demand_by_competition = {
+        competition: {'pending_fixture_ids': set(), 'obligation_count': 0,
+                      'batch_count': 0, 'shared_batch_count': 0}
+        for competition in sorted(enabled)
+    }
+    for batch in plan.batches:
+        competitions = {o.fixture.competition for o in batch.obligations}
+        for competition in competitions:
+            summary = demand_by_competition[competition]
+            summary['batch_count'] += 1
+            summary['shared_batch_count'] += len(competitions) > 1
+        for obligation in batch.obligations:
+            summary = demand_by_competition[obligation.fixture.competition]
+            summary['pending_fixture_ids'].add(obligation.fixture.fixture_id)
+            summary['obligation_count'] += 1
+    for summary in demand_by_competition.values():
+        summary['pending_fixture_ids'] = sorted(summary['pending_fixture_ids'])
     batches = [{'tournament_ids': list(batch.tournament_ids), 'bookmaker': batch.bookmaker,
                 'obligations': [{**asdict(o), 'fixture': {
                     **asdict(o.fixture), 'kickoff_utc': o.fixture.kickoff_utc.isoformat()}}
@@ -43,6 +60,7 @@ def preview(calendar_raw, *, calendar_sha256, enabled_competitions, as_of,
     return {'version': 1, 'as_of': now.isoformat(), 'calendar_sha256': calendar_sha256,
             'enabled_competitions': list(enabled), 'reason': reason,
             'coverage': [asdict(row) for row in plan.coverage], 'batches': batches,
+            'demand_by_competition': demand_by_competition,
             'request_demand': demand, 'observed_reserved': reserved,
             'monthly_allowance': MONTHLY_ALLOWANCE, 'observed_remaining': capacity,
             'observation_semantics': 'SUPPLIED_NOT_AUTHENTICATED_OR_PERIOD_VERIFIED',
