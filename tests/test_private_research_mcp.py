@@ -15,6 +15,7 @@ from unittest.mock import mock_open
 import importlib.util
 
 from modelfc import corner_research as domain
+from modelfc import corner_prospective_read
 from modelfc import ledger_storage
 from tests import test_corner_prospective as pilot
 
@@ -38,7 +39,8 @@ class PrivateResearchMcpTests(unittest.IsolatedAsyncioTestCase):
         async with Client(adapter.build_server(self.state)) as client:
             listed = await client.list_tools()
         self.assertEqual([t.name for t in listed.tools], [
-            'create_research_snapshot', 'research_summary', 'segment_comparison', 'inspect_fixture'])
+            'create_research_snapshot', 'research_summary', 'segment_comparison', 'inspect_fixture',
+            'current_corner_value'])
         for tool in listed.tools:
             self.assertTrue(tool.description)
             self.assertEqual(tool.input_schema['additionalProperties'], False)
@@ -51,8 +53,27 @@ class PrivateResearchMcpTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(listed.tools[0].annotations.idempotent_hint)
         self.assertEqual(listed.tools[0].input_schema['properties'], {})
         self.assertEqual(listed.tools[2].input_schema['properties']['segment']['enum'], ['venue', 'venue_history'])
-        for tool in listed.tools[1:]:
+        self.assertEqual(listed.tools[-1].input_schema['properties'], {})
+        for tool in listed.tools[1:4]:
             self.assertEqual(tool.input_schema['properties']['snapshot_id']['maxLength'], 32)
+
+    async def test_current_corner_value_empty_invalid_arguments_and_read_failure(self):
+        async with Client(adapter.build_server(self.state)) as client:
+            with patch.object(corner_prospective_read, 'read_recommendations', return_value=[]) as read:
+                result = await client.call_tool('current_corner_value')
+                self.assertFalse(result.is_error)
+                output = json.loads(result.content[0].text)
+                self.assertEqual(output['status'], 'NO_QUALIFYING_OFFER')
+                self.assertEqual(output['offers'], [])
+                invalid = await client.call_tool('current_corner_value', {'path': '/secret'})
+                self.assertTrue(invalid.is_error)
+                self.assertEqual(invalid.content[0].text, 'INVALID_RESEARCH_ARGUMENTS')
+                read.assert_called_once_with(self.state)
+            with patch.object(corner_prospective_read, 'read_recommendations',
+                              side_effect=OSError('/secret/state')):
+                result = await client.call_tool('current_corner_value', {})
+                self.assertTrue(result.is_error)
+                self.assertEqual(result.content[0].text, 'RESEARCH_EVIDENCE_UNAVAILABLE')
 
     async def test_empty_initialized_snapshot_and_followups_reuse_id(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -326,7 +347,7 @@ class PrivateResearchMcpTests(unittest.IsolatedAsyncioTestCase):
                                            args=['-m', 'modelfc.private_research_mcp'], env=environment)
             for mode in ('auto', 'legacy'):
                 async with Client(params, mode=mode) as client:
-                    self.assertEqual(len((await client.list_tools()).tools), 4)
+                    self.assertEqual(len((await client.list_tools()).tools), 5)
                     result = await client.call_tool('create_research_snapshot', {})
                     self.assertFalse(result.is_error)
                     self.assertEqual(json.loads(result.content[0].text)['coverage']['predictions_included'], 0)
