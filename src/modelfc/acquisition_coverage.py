@@ -84,6 +84,37 @@ def _line(fixture, line, snapshot, as_of, fixture_reason):
                 if reason == 'AVAILABLE' else None}
 
 
+def _coverage_by_competition(rows, enabled_competitions):
+    coverage = {
+        code: {
+            'fixture_counts': {'full': 0, 'partial': 0, 'none': 0},
+            'lines': {
+                str(line): {'available_fixture_ids': [], 'blocked_fixture_ids_by_status': {}}
+                for line in LINES
+            },
+        }
+        for code in sorted(enabled_competitions)
+    }
+    for row in sorted(rows, key=lambda row: row['fixture_id']):
+        competition = coverage[row['competition']]
+        available_count = 0
+        for verdict in row['lines']:
+            line = competition['lines'][str(verdict['line'])]
+            status = verdict['status']
+            if status == 'AVAILABLE':
+                line['available_fixture_ids'].append(row['fixture_id'])
+                available_count += 1
+            else:
+                line['blocked_fixture_ids_by_status'].setdefault(status, []).append(row['fixture_id'])
+        category = 'full' if available_count == len(LINES) else 'partial' if available_count else 'none'
+        competition['fixture_counts'][category] += 1
+
+    for competition in coverage.values():
+        for line in competition['lines'].values():
+            line['blocked_fixture_ids_by_status'] = dict(sorted(line['blocked_fixture_ids_by_status'].items()))
+    return coverage
+
+
 def preview_with_totals(calendar_raw, *, saved, calendar_sha256, enabled_competitions,
                         as_of, completed=(), reserved=None):
     """Plan demand and report four lines from one hash-pinned saved batch.
@@ -136,6 +167,7 @@ def preview_with_totals(calendar_raw, *, saved, calendar_sha256, enabled_competi
         'as_of': now.isoformat(), 'retrieved_at': snapshot.retrieved_at.isoformat(),
         'snapshot_id': snapshot.observation_id, 'payload_sha256': snapshot.payload_sha256,
         'metadata_sha256': snapshot.metadata_sha256, 'fixtures': rows,
+        'coverage_by_competition': _coverage_by_competition(rows, plan['enabled_competitions']),
         'model': 'NOT_ASSESSED', 'validated': False, 'live': False, 'recommendation': None,
         'provider_requests': 0, 'reservations_written': 0,
         'availability_semantics': 'SUPPLIED_SNAPSHOT_ONLY_NOT_CURRENT_PROVIDER_COVERAGE'}}

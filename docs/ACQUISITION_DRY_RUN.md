@@ -184,6 +184,18 @@ identity conflicts, missing/unresolved lines, duplicate markets, inactive quotes
 stale evidence and contradictory prices remain separate reasons. First-half,
 team totals, integer and quarter-lines cannot fill these four requested lines.
 
+`goal_totals.coverage_by_competition` summarizes the fixture detail for each
+enabled competition, keyed by competition code. Its `fixture_counts` reports
+`full`, `partial` and `none` for fixtures with four, one to three, or zero
+`AVAILABLE` lines, respectively. The `lines` object has keys `"1.5"`, `"2.5"`,
+`"3.5"` and `"4.5"`. Each line lists `available_fixture_ids` and groups the
+remaining IDs in `blocked_fixture_ids_by_status` using the exact fixture-level
+line verdict, such as `STALE` or `INCOMPLETE`. Each line accounts for every
+fixture in the competition once. Enabled competitions without fixtures have
+zero counts, empty ID lists and empty blocker maps for all four lines.
+Competition codes, status keys and fixture IDs are sorted lexicographically,
+and line keys are ordered by increasing goal total.
+
 The age ceiling follows the existing ZEN-63 offline consumer's 15-minute rule,
 including retrieval and quote-change timestamps; this does **not** change the
 production recommendation freshness gate. Coverage never marks obligations done,
