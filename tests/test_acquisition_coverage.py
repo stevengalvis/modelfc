@@ -84,6 +84,56 @@ class CoverageTests(unittest.TestCase):
         self.assertIsNone(lines[2]['paired_prices'])
         self.assertEqual(report['acquisition_plan']['request_demand'],1)
 
+    def test_competition_summary_reconciles_mixed_and_empty_leagues(self):
+        data = inputs()
+        cal, saved_rows, definitions = data
+        cal['competitions']['E0'] = []
+        e1_fixtures = cal['competitions']['E1']
+        for fixture_id in ('z-full', 'b-missing', 'a-missing', 'a-full'):
+            kickoff = NOW + timedelta(hours=25 if fixture_id.startswith('a-') else 23)
+            e1_fixtures.append(dict(e1_fixtures[0], fixture_id=fixture_id, kickoff_utc=kickoff.isoformat()))
+            if fixture_id.endswith('-full'):
+                row = deepcopy(saved_rows[0])
+                row.update(fixtureId=fixture_id, startTime=kickoff.isoformat())
+                saved_rows.append(row)
+        markets = saved_rows[0]['bookmakerOdds']['fanduel']['markets']
+        markets['10']['outcomes']['100']['players']['0']['changedAt'] = (NOW-timedelta(minutes=16)).isoformat()
+        del markets['12']['outcomes']['121']
+        del markets['13']
+
+        report = self.call(data, enabled=['MLS', 'E1', 'E0'])['goal_totals']
+        summary = report['coverage_by_competition']
+        self.assertEqual(list(summary), ['E0', 'E1', 'MLS'])
+        self.assertEqual(summary['E0']['fixture_counts'], {'full': 0, 'partial': 0, 'none': 0})
+        self.assertEqual(summary['E1']['fixture_counts'], {'full': 2, 'partial': 1, 'none': 2})
+        self.assertEqual(summary['MLS']['fixture_counts'], {'full': 1, 'partial': 0, 'none': 0})
+        for line, status in zip(LINES, ('STALE', 'AVAILABLE', 'INCOMPLETE', 'NOT_OBSERVED')):
+            available = ['a-full', 'z-full']
+            blocked = {'FIXTURE_NOT_OBSERVED': ['a-missing', 'b-missing']}
+            if status == 'AVAILABLE':
+                available.insert(0, 'E1')
+            else:
+                blocked[status] = ['E1']
+            self.assertEqual(summary['E1']['lines'][str(line)], {
+                'available_fixture_ids': available, 'blocked_fixture_ids_by_status': blocked,
+            })
+
+        for code, competition in summary.items():
+            fixture_ids = [row['fixture_id'] for row in report['fixtures'] if row['competition'] == code]
+            self.assertEqual(sum(competition['fixture_counts'].values()), len(fixture_ids))
+            self.assertEqual(list(competition['lines']), [str(line) for line in LINES])
+            for line in competition['lines'].values():
+                blocked = line['blocked_fixture_ids_by_status']
+                self.assertEqual(list(blocked), sorted(blocked))
+                classified = line['available_fixture_ids'] + [fid for ids in blocked.values() for fid in ids]
+                self.assertCountEqual(classified, fixture_ids)
+
+        e1_fixtures.reverse()
+        saved_rows.reverse()
+        definitions.reverse()
+        repeated = self.call(data, enabled=['E0', 'E1', 'MLS'])['goal_totals']
+        self.assertEqual(json.dumps(repeated['coverage_by_competition']), json.dumps(summary))
+
     def test_stale_suspended_missing_time_and_contradictory_prices_are_not_pairs(self):
         for change in ('stale','inactive','undated','old','future','price'):
             data=inputs(); m=data[1][0]['bookmakerOdds']['fanduel']['markets']['10']
@@ -168,7 +218,9 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(data,before)
         self.assertEqual(r,self.call(data,reserved=180))
         self.assertEqual(r['acquisition_plan']['reason'],'CAPACITY_EXHAUSTED')
-        self.assertEqual(self.call(enabled=[])['goal_totals']['fixtures'],[])
+        disabled = self.call(enabled=[])['goal_totals']
+        self.assertEqual(disabled['fixtures'], [])
+        self.assertEqual(disabled['coverage_by_competition'], {})
         data[1].reverse(); data[2].reverse()
         # Snapshot identity pins raw source ordering, but interpreted coverage is canonical.
         self.assertEqual(r['goal_totals']['fixtures'],self.call(data,reserved=180)['goal_totals']['fixtures'])
