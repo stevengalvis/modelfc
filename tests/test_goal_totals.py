@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from modelfc import goal_totals as t
 from modelfc.acquisition_storage import fingerprint
-from modelfc.five_league_readiness import SavedQuotes
+from modelfc.five_league_readiness import Evidence, SavedQuotes
 from tests.oddspapi_inventory_fixtures import NOW, metadata, market
 from tests.test_oddspapi_saved_response import saved_fixture
 from tests.test_shared_odds import sources, known
@@ -75,6 +75,27 @@ class TotalsTests(unittest.TestCase):
         for league in r['leagues']:
             self.assertEqual(league['markets']['goal_totals']['model'],'RESEARCH_ONLY')
             self.assertFalse(league['markets']['goal_totals']['validated'])
+
+    def test_readiness_summary_with_empty_evidence(self):
+        report = t.readiness({}, as_of=NOW)
+        self.assertEqual(report['goal_totals_summary'], {
+            'league_count': 5,
+            'history_states': {'MISSING': 5},
+            'calendar_states': {'MISSING': 5},
+        })
+
+    def test_readiness_summary_counts_mixed_and_repeated_states(self):
+        evidence = {
+            'E1': Evidence('E1', 18, 2026, NOW.date(), stage='PLAYOFFS'),
+            'E0': Evidence('E0', 17, 2026, NOW.date(), stage='PLAYOFFS'),
+            'SP1': Evidence('SP1', 8, 2026, NOW.date(), provenance='SYNTHETIC'),
+        }
+        report = t.readiness(evidence, as_of=NOW)
+        self.assertEqual(report['goal_totals_summary'], {
+            'league_count': 5,
+            'history_states': {'INVALID': 2, 'MISSING': 3},
+            'calendar_states': {'INVALID': 2, 'UNSUPPORTED': 1, 'MISSING': 2},
+        })
 
     def test_prior_only_and_receipt_leakage(self):
         original = frozen()
