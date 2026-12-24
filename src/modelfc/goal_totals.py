@@ -1,5 +1,5 @@
 """Offline regulation-time totals research. No acquisition, storage or activation."""
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass, asdict
 from datetime import date, datetime, timedelta
 import math
@@ -323,6 +323,8 @@ def readiness(evidence, *, as_of):
     base = five_league_report(evidence, as_of=as_of)
     history_states = Counter()
     calendar_states = Counter()
+    input_issues = defaultdict(set)
+    valid_input_competitions = set()
     for league in base['leagues']:
         goals = league['markets']['btts']['gates']['history']
         totals = {'capability': VERSION, 'history': goals,
@@ -332,9 +334,21 @@ def readiness(evidence, *, as_of):
         league['markets']['goal_totals'] = totals
         history_states[totals['history']['state']] += 1
         calendar_states[totals['calendar']['state']] += 1
+        competition = league['competition']
+        for gate in ('history', 'calendar'):
+            state = totals[gate]['state']
+            if state != 'VALID':
+                input_issues[gate, state, totals[gate]['reason']].add(competition)
+        if totals['history']['state'] == totals['calendar']['state'] == 'VALID':
+            valid_input_competitions.add(competition)
     base['goal_totals_summary'] = {
         'league_count': len(base['leagues']),
         'history_states': dict(history_states),
         'calendar_states': dict(calendar_states),
+        'input_issues': [
+            {'gate': gate, 'state': state, 'reason': reason, 'competitions': sorted(competitions)}
+            for (gate, state, reason), competitions in sorted(input_issues.items())
+        ],
+        'valid_input_competitions': sorted(valid_input_competitions),
     }
     return base
