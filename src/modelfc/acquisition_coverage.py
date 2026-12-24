@@ -171,3 +171,55 @@ def preview_with_totals(calendar_raw, *, saved, calendar_sha256, enabled_competi
         'model': 'NOT_ASSESSED', 'validated': False, 'live': False, 'recommendation': None,
         'provider_requests': 0, 'reservations_written': 0,
         'availability_semantics': 'SUPPLIED_SNAPSHOT_ONLY_NOT_CURRENT_PROVIDER_COVERAGE'}}
+
+
+def compare_totals_coverage(calendar_raw, *, old_saved, new_saved, calendar_sha256,
+                            enabled_competitions, as_of):
+    """Compare line statuses at one cutoff, with the older retrieval first.
+
+    Each competition reports old and new fixture coverage counts and counts of
+    line transitions. Price changes within an unchanged status are omitted.
+    """
+    inputs = dict(calendar_sha256=calendar_sha256,
+                  enabled_competitions=enabled_competitions, as_of=as_of)
+    old = preview_with_totals(calendar_raw, saved=old_saved, **inputs)['goal_totals']
+    new = preview_with_totals(calendar_raw, saved=new_saved, **inputs)['goal_totals']
+    if utc(old_saved.retrieved_at) >= utc(new_saved.retrieved_at):
+        raise ValueError('SAVED_QUOTE_ORDER_REJECTED')
+    if old['bookmaker'] != new['bookmaker']:
+        raise ValueError('SAVED_QUOTE_BOOKMAKER_MISMATCH')
+
+    counts = {
+        code: {
+            'old_fixture_counts': coverage['fixture_counts'],
+            'new_fixture_counts': new['coverage_by_competition'][code]['fixture_counts'],
+            'gained': 0, 'lost': 0, 'changed_blocker': 0,
+        }
+        for code, coverage in old['coverage_by_competition'].items()
+    }
+    old_statuses = {
+        (row['competition'], row['fixture_id'], line['line']): line['status']
+        for row in old['fixtures'] for line in row['lines']
+    }
+    changes = []
+    for row in new['fixtures']:
+        code, fixture_id = row['competition'], row['fixture_id']
+        for line in row['lines']:
+            old_status = old_statuses[code, fixture_id, line['line']]
+            new_status = line['status']
+            if old_status == new_status:
+                continue
+            if new_status == 'AVAILABLE':
+                change = 'gained'
+            elif old_status == 'AVAILABLE':
+                change = 'lost'
+            else:
+                change = 'changed_blocker'
+            counts[code][change] += 1
+            changes.append({'competition': code, 'fixture_id': fixture_id, 'line': line['line'],
+                            'old_status': old_status, 'new_status': new_status, 'change': change})
+
+    changes.sort(key=lambda row: (row['competition'], row['fixture_id'], row['line']))
+    return {'old_snapshot_id': old['snapshot_id'], 'new_snapshot_id': new['snapshot_id'],
+            'bookmaker': old['bookmaker'], 'as_of': old['as_of'],
+            'counts_by_competition': counts, 'changes': changes}

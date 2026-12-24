@@ -7,7 +7,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from modelfc.acquisition_coverage import preview_with_totals, LINES
+from modelfc.acquisition_coverage import compare_totals_coverage, preview_with_totals, LINES
 from modelfc.five_league_readiness import SavedQuotes
 from modelfc.shared_odds import snapshot_from_bytes
 from tests.test_acquisition_dry_run import calendar
@@ -224,3 +224,91 @@ class CoverageTests(unittest.TestCase):
         data[1].reverse(); data[2].reverse()
         # Snapshot identity pins raw source ordering, but interpreted coverage is canonical.
         self.assertEqual(r['goal_totals']['fixtures'],self.call(data,reserved=180)['goal_totals']['fixtures'])
+
+
+class CompareTotalsCoverageTests(unittest.TestCase):
+    def setUp(self):
+        self.cal, self.rows, self.definitions = inputs()
+        self.old = self.saved(self.rows, NOW - timedelta(seconds=30))
+        self.new = self.saved(self.rows, NOW)
+
+    def saved(self, rows, observed):
+        payload, meta = json.dumps(rows).encode(), json.dumps(self.definitions).encode()
+        return SavedQuotes(payload, sha256(payload).hexdigest(),
+                           meta, sha256(meta).hexdigest(), observed)
+
+    def compare(self, **overrides):
+        raw = json.dumps(self.cal).encode()
+        kwargs = dict(old_saved=self.old, new_saved=self.new, as_of=NOW,
+                      calendar_sha256=sha256(raw).hexdigest(), enabled_competitions=['MLS', 'E1', 'E0'])
+        kwargs.update(overrides)
+        with patch('socket.socket', side_effect=AssertionError('network')):
+            return compare_totals_coverage(raw, **kwargs)
+
+    def test_gain_loss_and_changed_blocker(self):
+        old_rows, new_rows = deepcopy(self.rows), deepcopy(self.rows)
+        old_markets = old_rows[0]['bookmakerOdds']['fanduel']['markets']
+        new_markets = new_rows[0]['bookmakerOdds']['fanduel']['markets']
+        del old_markets['10']
+        del new_markets['11']
+        del old_markets['12']
+        del new_markets['12']['outcomes']['121']
+        self.cal['competitions']['E0'] = []
+        self.old = self.saved(old_rows, self.old.retrieved_at)
+        self.new = self.saved(new_rows, NOW)
+
+        report = self.compare()
+        for key, saved in [('old_snapshot_id', self.old), ('new_snapshot_id', self.new)]:
+            snapshot = snapshot_from_bytes(saved.payload, saved.metadata, retrieved_at=saved.retrieved_at)
+            self.assertEqual(report[key], snapshot.observation_id)
+        self.assertEqual(report['bookmaker'], 'fanduel')
+        self.assertEqual(report['as_of'], NOW.isoformat())
+        self.assertEqual(report['changes'], [
+            {'competition': 'E1', 'fixture_id': 'E1', 'line': line, 'change': change,
+             'old_status': old_status, 'new_status': new_status}
+            for line, change, old_status, new_status in [
+                (1.5, 'gained', 'NOT_OBSERVED', 'AVAILABLE'),
+                (2.5, 'lost', 'AVAILABLE', 'NOT_OBSERVED'),
+                (3.5, 'changed_blocker', 'NOT_OBSERVED', 'INCOMPLETE'),
+            ]
+        ])
+        counts = report['counts_by_competition']
+        self.assertEqual(list(counts), ['E0', 'E1', 'MLS'])
+        self.assertEqual(counts['E1'], {
+            'old_fixture_counts': {'full': 0, 'partial': 1, 'none': 0},
+            'new_fixture_counts': {'full': 0, 'partial': 1, 'none': 0},
+            'gained': 1, 'lost': 1, 'changed_blocker': 1,
+        })
+        self.assertEqual(counts['E0']['new_fixture_counts'], {'full': 0, 'partial': 0, 'none': 0})
+        self.assertEqual(counts['MLS']['new_fixture_counts'], {'full': 1, 'partial': 0, 'none': 0})
+
+    def test_no_status_change(self):
+        report = self.compare()
+        self.assertNotEqual(report['old_snapshot_id'], report['new_snapshot_id'])
+        self.assertEqual(report['changes'], [])
+        for counts in report['counts_by_competition'].values():
+            self.assertEqual(counts['old_fixture_counts'], counts['new_fixture_counts'])
+            self.assertEqual([counts[key] for key in ('gained', 'lost', 'changed_blocker')], [0, 0, 0])
+
+    def test_invalid_inputs(self):
+        for error, overrides in [
+            ('SAVED_QUOTE_ORDER_REJECTED', dict(old_saved=self.new)),
+            ('SAVED_QUOTE_ORDER_REJECTED', dict(old_saved=self.new, new_saved=self.old)),
+            ('SAVED_QUOTE_TIME_REJECTED', dict(new_saved=replace(self.new, retrieved_at=NOW + timedelta(seconds=1)))),
+            ('SAVED_QUOTE_PIN_OR_SIZE_REJECTED', dict(old_saved=None)),
+            ('SAVED_QUOTE_PIN_OR_SIZE_REJECTED', dict(new_saved=replace(self.new, payload_sha256='0' * 64))),
+            ('CALENDAR_HASH_OR_SIZE_REJECTED', dict(calendar_sha256='0' * 64)),
+            ('ENABLED_SELECTION_REJECTED', dict(enabled_competitions=['MLS', 'MLS'])),
+        ]:
+            with self.subTest(error=error, overrides=list(overrides)), self.assertRaisesRegex(ValueError, error):
+                self.compare(**overrides)
+
+    def test_bookmaker_mismatch(self):
+        def different_bookmaker(payload, meta, *, retrieved_at):
+            snapshot = snapshot_from_bytes(payload, meta, retrieved_at=retrieved_at)
+            return replace(snapshot, bookmaker='draftkings') if retrieved_at == NOW else snapshot
+
+        # The saved parser currently emits FanDuel only.
+        with patch('modelfc.acquisition_coverage.snapshot_from_bytes', side_effect=different_bookmaker):
+            with self.assertRaisesRegex(ValueError, 'SAVED_QUOTE_BOOKMAKER_MISMATCH'):
+                self.compare()
