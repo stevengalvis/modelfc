@@ -12,10 +12,12 @@ from unittest.mock import patch
 from modelfc import goal_totals as goals
 from modelfc import team_goal_totals as teams
 from modelfc.acquisition_storage import encoded, fingerprint
+from modelfc.five_league_readiness import SavedQuotes
 from modelfc.offline_forecasts import prepare_forecast
 from tests.test_goal_totals import fixture, frozen, history
+from tests.test_oddspapi_saved_response import saved_fixture
 from tests.test_shared_odds import known, sources
-from tests.oddspapi_inventory_fixtures import NOW
+from tests.oddspapi_inventory_fixtures import NOW, market, metadata
 
 
 def pin(result):
@@ -33,6 +35,162 @@ def settle(f, selected, result, **changes):
                'as_of': result.retrieved_at}
     options.update(changes)
     return teams.settle(f, selected, result, **options)
+
+
+def quote_inputs(f, selected):
+    row = saved_fixture()
+    row['fixtureId'] = 'quote'
+    row['startTime'] = f.fixture.kickoff.isoformat()
+    mid = 7 if selected.team_side == 'HOME' else 8
+    m = market(mid)
+    for index, outcome in enumerate(m['outcomes'].values()):
+        outcome['players']['0']['priceAmerican'] = '-111' if index == 0 else '+100'
+    row['bookmakerOdds']['fanduel']['markets'] = {str(mid): m}
+    definitions = metadata()
+    definitions[mid - 1]['handicap'] = selected.line
+    raw, meta = json.dumps([row]).encode(), json.dumps(definitions).encode()
+    saved = SavedQuotes(raw, fingerprint(raw), meta, fingerprint(meta), NOW)
+    binding = json.dumps(dict(forecast_id=f.record_id, team_forecast_id=selected.record_id,
+        competition=f.fixture.competition, quote_fixture_id='quote', home=f.fixture.home,
+        away=f.fixture.away, kickoff=f.fixture.kickoff.isoformat(), bookmaker='fanduel')).encode()
+    return saved, binding
+
+
+def consume(f, selected, saved, binding, **changes):
+    options = dict(forecast_id=f.record_id, team_forecast_id=selected.record_id,
+                   binding_raw=binding, binding_sha256=fingerprint(binding), as_of=NOW)
+    options.update(changes)
+    return teams.consume(f, selected, saved, **options)
+
+
+def repack(saved, rows, definitions):
+    raw, meta = json.dumps(rows).encode(), json.dumps(definitions).encode()
+    return replace(saved, payload=raw, payload_sha256=fingerprint(raw),
+                   metadata=meta, metadata_sha256=fingerprint(meta))
+
+
+class TeamGoalSavedOddsTests(unittest.TestCase):
+    def setUp(self):
+        self.frozen = frozen()
+        self.selected = teams.forecast(self.frozen, team_side='HOME', line=1.5, selection='OVER')
+        self.saved, self.binding = quote_inputs(self.frozen, self.selected)
+
+    def test_exact_pair_for_each_orientation_and_selection_with_source_pins(self):
+        for side in ('HOME', 'AWAY'):
+            for selection in ('OVER', 'UNDER'):
+                with self.subTest(side=side, selection=selection):
+                    selected = teams.forecast(self.frozen, team_side=side, line=1.5, selection=selection)
+                    saved, binding = quote_inputs(self.frozen, selected)
+                    with patch.object(teams, 'snapshot_from_bytes', wraps=teams.snapshot_from_bytes) as snapshot, \
+                         patch.object(goals, 'freeze', side_effect=AssertionError('refit')), \
+                         patch('modelfc.ledger_storage.write_new_record', side_effect=AssertionError('write')), \
+                         patch('socket.socket', side_effect=AssertionError('network')):
+                        raw = consume(self.frozen, selected, saved, binding)
+                    self.assertEqual(snapshot.call_count, 1)
+                    self.assertIsInstance(raw, bytes)
+                    self.assertEqual(raw, consume(self.frozen, selected, saved, binding))
+                    result = json.loads(raw)
+                    self.assertEqual(result['team_side'], side)
+                    self.assertEqual(result['team'], 'Home' if side == 'HOME' else 'Away')
+                    self.assertEqual(result['selection'], selection)
+                    self.assertEqual(result['forecast_id'], self.frozen.record_id)
+                    self.assertEqual(result['team_forecast_id'], selected.record_id)
+                    self.assertEqual(result['fixture'], goals._wire(asdict(self.frozen.fixture)))
+                    self.assertEqual(result['probabilities'], {'over': selected.over_probability,
+                                                               'under': selected.under_probability})
+                    self.assertEqual([(result['prices'][k]['decimal_odds'], result['prices'][k]['american_odds'])
+                                      for k in ('over', 'under')], [(1.9, '-111'), (2.0, '+100')])
+                    self.assertEqual(result['payload_sha256'], saved.payload_sha256)
+                    self.assertEqual(result['metadata_sha256'], saved.metadata_sha256)
+                    self.assertEqual(result['binding_sha256'], fingerprint(binding))
+                    self.assertEqual(result['quote_fixture_id'], 'quote')
+                    self.assertEqual((result['state'], result['qualified'], result['live']),
+                                     ('RESEARCH_ONLY', False, False))
+                    self.assertFalse({'ev', 'value', 'recommendation'} & result.keys())
+
+    def test_forecast_and_binding_identity_rejections(self):
+        for field, value in (('forecast_id', 'a'*64), ('team_forecast_id', 'a'*64),
+                             ('competition', 'E0'), ('quote_fixture_id', 'other'),
+                             ('home', 'Away'), ('away', 'Home'), ('kickoff', NOW.isoformat()),
+                             ('bookmaker', 'draftkings')):
+            binding = json.loads(self.binding); binding[field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                consume(self.frozen, self.selected, self.saved, json.dumps(binding).encode())
+        for options in ({'forecast_id': 'a'*64}, {'team_forecast_id': 'a'*64},
+                        {'binding_sha256': 'a'*64}, {'binding_raw': b'{}'}):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                consume(self.frozen, self.selected, self.saved, self.binding, **options)
+        for change in ({'team': 'Away'}, {'team_side': 'AWAY'}, {'line': 2.5},
+                       {'selection': 'UNDER'}, {'over_probability': .1}, {'qualified': True}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                consume(self.frozen, replace(self.selected, **change), self.saved, self.binding,
+                        team_forecast_id=self.selected.record_id)
+        for field in ('payload_sha256', 'metadata_sha256'):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                consume(self.frozen, self.selected, replace(self.saved, **{field: 'a'*64}), self.binding)
+
+    def test_fixture_market_and_price_fail_closed(self):
+        variants = ('competition', 'id', 'home', 'away', 'swapped', 'kickoff', 'side', 'line', 'period',
+                    'playerprop', 'player', 'missing', 'stale', 'inactive', 'suspended', 'future',
+                    'old', 'book_old', 'book_future', 'undated', 'missing_decimal', 'missing_american', 'contradiction',
+                    'unknown_outcome', 'duplicate', 'empty_duplicate', 'extra_player')
+        for variant in variants:
+            rows, definitions = json.loads(self.saved.payload), json.loads(self.saved.metadata)
+            row = rows[0]; book = row['bookmakerOdds']['fanduel']; m = book['markets']['7']
+            player = m['outcomes']['70']['players']['0']
+            if variant == 'competition': row['tournamentId'] = 17
+            if variant == 'id': row['fixtureId'] = 'other'
+            if variant == 'home': row['participant1Name'] = 'Other'
+            if variant == 'away': row['participant2Name'] = 'Other'
+            if variant == 'swapped': row['participant1Name'], row['participant2Name'] = 'Away', 'Home'
+            if variant == 'kickoff': row['startTime'] = NOW.isoformat()
+            if variant == 'side': definitions[6]['marketType'] = 'teamtotals-team2'
+            if variant == 'line': definitions[6]['handicap'] = 2.5
+            if variant == 'period': definitions[6]['period'] = 'p1'
+            if variant == 'playerprop': definitions[6]['playerProp'] = True
+            if variant == 'player': m['outcomes']['70']['players'] = {'1': player}
+            if variant == 'missing': del m['outcomes']['71']
+            if variant == 'stale': player['staleOdds'] = True
+            if variant == 'inactive': m['marketActive'] = False
+            if variant == 'suspended': book['suspended'] = True
+            if variant == 'future': player['changedAt'] = (NOW + timedelta(seconds=1)).isoformat()
+            if variant == 'old': player['changedAt'] = (NOW - timedelta(minutes=16)).isoformat()
+            if variant == 'book_old': player['bookmakerChangedAt'] = (NOW - timedelta(minutes=16)).isoformat()
+            if variant == 'book_future': player['bookmakerChangedAt'] = (NOW + timedelta(seconds=1)).isoformat()
+            if variant == 'undated': del player['changedAt']
+            if variant == 'missing_decimal': del player['price']
+            if variant == 'missing_american': del player['priceAmerican']
+            if variant == 'contradiction': player['priceAmerican'] = '+1000'
+            if variant == 'unknown_outcome': m['outcomes']['999'] = m['outcomes']['70']
+            if variant in ('duplicate', 'empty_duplicate'):
+                definitions.append(dict(definitions[6], marketId=9))
+                book['markets']['9'] = json.loads(json.dumps(m))
+                if variant == 'empty_duplicate': book['markets']['9']['outcomes'] = {}
+            if variant == 'extra_player': m['outcomes']['70']['players']['1'] = dict(player)
+            saved = repack(self.saved, rows, definitions)
+            with self.subTest(variant=variant), self.assertRaises(ValueError):
+                consume(self.frozen, self.selected, saved, self.binding)
+
+    def test_other_lines_and_opposite_team_do_not_create_ambiguity(self):
+        rows, definitions = json.loads(self.saved.payload), json.loads(self.saved.metadata)
+        definitions.append(dict(definitions[6], marketId=9, handicap=2.5))
+        book = rows[0]['bookmakerOdds']['fanduel']['markets']
+        book['9'] = json.loads(json.dumps(book['7']))
+        book['8'] = market(8)
+        saved = repack(self.saved, rows, definitions)
+        result = json.loads(consume(self.frozen, self.selected, saved, self.binding))
+        self.assertEqual(result['prices']['over']['market_id'], '7')
+
+    def test_chronology_and_freshness_boundaries(self):
+        consume(self.frozen, self.selected, self.saved, self.binding,
+                as_of=NOW + timedelta(minutes=14))  # quotes changed one minute before retrieval
+        cases = ((self.saved, NOW - timedelta(microseconds=1)),
+                 (replace(self.saved, retrieved_at=self.frozen.frozen_at), NOW),
+                 (self.saved, NOW + timedelta(minutes=14, microseconds=1)),
+                 (self.saved, self.frozen.fixture.kickoff))
+        for saved, as_of in cases:
+            with self.subTest(as_of=as_of, retrieved=saved.retrieved_at), self.assertRaises(ValueError):
+                consume(self.frozen, self.selected, saved, self.binding, as_of=as_of)
 
 
 class TeamGoalTotalsTests(unittest.TestCase):
