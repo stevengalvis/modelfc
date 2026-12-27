@@ -3,13 +3,17 @@
 Result pins must be independently reviewed: hashes establish integrity, not
 provider authenticity. The caller supplies an as-of time and trusted result pin.
 """
+import argparse
 from dataclasses import asdict, dataclass, replace
+from datetime import datetime, timezone
+import sys
 
 from modelfc.acquisition_planner import utc
 from modelfc.acquisition_storage import encoded, fingerprint
+from modelfc.btts_model import BttsForecast
 from modelfc.goal_totals import (
     FrozenGoals, GoalFixture, GoalObservation, _wire, digest, line_value,
-    probabilities, require,
+    from_btts, probabilities, require,
 )
 
 VERSION = 'independent-poisson-regulation-team-totals-v1'
@@ -96,3 +100,45 @@ def settle(frozen, selected, result, *, team_forecast_id, result_sha256, as_of):
         'result': result_wire,
         'result_sha256': result_sha256,
     })
+
+# The command reuses an existing reviewed E1 forecast, never runs acquisition
+# or fitting, and is deliberately separate from production recommendation paths.
+MAX_FORECAST_BYTES = 2 * 1024 * 1024
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description='Offline E1 team-goal totals research')
+    parser.add_argument('--forecast-sha256', required=True)
+    parser.add_argument('--team-side', choices=('HOME', 'AWAY'), required=True)
+    parser.add_argument('--line', type=float, required=True)
+    parser.add_argument('--selection', choices=('OVER', 'UNDER'), required=True)
+    args = parser.parse_args(argv)
+    try:
+        raw = sys.stdin.buffer.read(MAX_FORECAST_BYTES + 1)
+        require(0 < len(raw) <= MAX_FORECAST_BYTES, 'FORECAST_SIZE_REJECTED')
+        require(fingerprint(raw) == digest(args.forecast_sha256), 'FORECAST_PIN_REJECTED')
+        old = BttsForecast.model_validate_json(raw)
+        require(old.competition == 'E1', 'COMPETITION_REJECTED')
+        frozen = from_btts(old)
+        require(frozen.frozen_at <= datetime.now(timezone.utc), 'FORECAST_NOT_YET_KNOWN')
+        selected = forecast(frozen, team_side=args.team_side, line=args.line,
+                            selection=args.selection)
+        output = encoded({
+            'version': VERSION,
+            'state': 'RESEARCH_ONLY',
+            'qualified': False,
+            'live': False,
+            'source_btts_sha256': args.forecast_sha256,
+            'frozen_at_utc': frozen.frozen_at.isoformat(),
+            'team_forecast_id': selected.record_id,
+            'selected': _wire(asdict(selected)),
+        })
+    except (ValueError, TypeError, OSError, OverflowError, RecursionError):
+        print('{"state":"REJECTED","reason":"INVALID_RESEARCH_INPUT"}', file=sys.stderr)
+        return 1
+    print(output.decode('utf-8').rstrip('\n'))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

@@ -1,15 +1,20 @@
 """Offline synthetic team totals and pinned regulation settlement."""
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import FrozenInstanceError, asdict, replace
+import io
 from datetime import timedelta
 import json
 import math
+import sys
 import unittest
 from unittest.mock import patch
 
 from modelfc import goal_totals as goals
 from modelfc import team_goal_totals as teams
 from modelfc.acquisition_storage import encoded, fingerprint
+from modelfc.offline_forecasts import prepare_forecast
 from tests.test_goal_totals import fixture, frozen, history
+from tests.test_shared_odds import known, sources
 from tests.oddspapi_inventory_fixtures import NOW
 
 
@@ -173,6 +178,48 @@ class TeamGoalTotalsTests(unittest.TestCase):
             object.__setattr__(corrupt, field, value)
             with self.subTest(field=field), self.assertRaises(ValueError):
                 settle(self.frozen, selected, corrupt)
+
+
+class TeamGoalResearchCommandTests(unittest.TestCase):
+    def setUp(self):
+        self.old = prepare_forecast(known(), sources(), frozen_at=NOW-timedelta(seconds=1),
+                                    cutoff=NOW.date()).btts
+        self.raw = self.old.model_dump_json().encode('utf-8')
+
+    def invoke(self, raw, *, sha=None, line='1.5'):
+        cli = ['--forecast-sha256', sha if sha is not None else fingerprint(raw),
+               '--team-side', 'AWAY', '--line', line, '--selection', 'UNDER']
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with io.TextIOWrapper(io.BytesIO(raw), encoding='utf-8') as stream, \
+             patch.object(sys, 'stdin', stream), redirect_stdout(stdout), redirect_stderr(stderr), \
+             patch.object(goals, 'freeze', side_effect=AssertionError('refit')), \
+             patch('socket.socket', side_effect=AssertionError('network')):
+            code = teams.main(cli)
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def test_reviewed_btts_to_exact_team_forecast(self):
+        code, stdout, stderr = self.invoke(self.raw)
+        self.assertEqual((code, stderr), (0, ''))
+        output = json.loads(stdout)
+        f = goals.from_btts(self.old)
+        expected = teams.forecast(f, team_side='AWAY', line=1.5, selection='UNDER')
+        self.assertEqual(output['source_btts_sha256'], fingerprint(self.raw))
+        self.assertEqual(output['team_forecast_id'], expected.record_id)
+        self.assertEqual(output['selected'], goals._wire(asdict(expected)))
+        self.assertEqual(output['frozen_at_utc'], f.frozen_at.isoformat())
+        self.assertEqual((output['state'], output['qualified'], output['live']),
+                         ('RESEARCH_ONLY', False, False))
+        self.assertEqual(self.invoke(self.raw), (code, stdout, stderr))
+
+    def test_reject_unpinned_malformed_oversized_and_bad_line(self):
+        cases = ((self.raw, {'sha': 'a'*64}), (b'{}', {}),
+                 (b'x' * (teams.MAX_FORECAST_BYTES + 1), {}),
+                 (self.raw, {'line': '1'}), (self.raw, {'line': 'nan'}))
+        for raw, options in cases:
+            with self.subTest(options=options, size=len(raw)):
+                code, stdout, stderr = self.invoke(raw, **options)
+                self.assertEqual((code, stdout), (1, ''))
+                self.assertEqual(json.loads(stderr)['reason'], 'INVALID_RESEARCH_INPUT')
 
 
 if __name__ == '__main__':
