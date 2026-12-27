@@ -91,6 +91,24 @@ class UpcomingFixtureTests(unittest.TestCase):
         )
         self.assertEqual(result.status, FixtureResolutionStatus.INVALID)
 
+    def test_match_date_rejects_naive_and_utc_aware_datetimes(self) -> None:
+        for value in (datetime(2026, 9, 17), datetime(2026, 9, 17, tzinfo=timezone.utc)):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "^match_date must be a date when provided$"):
+                    FixtureClues(match_date=value)
+                result = resolve_fixture(load_recorded_snapshot(), {"match_date": value})
+                self.assertEqual(result.status, FixtureResolutionStatus.INVALID)
+
+    def test_date_only_clue_matches_same_day(self) -> None:
+        result = resolve_fixture(
+            load_recorded_snapshot(),
+            FixtureClues(match_date=date(2026, 9, 17)),
+        )
+        self.assertEqual(result.status, FixtureResolutionStatus.NEEDS_CONFIRMATION)
+        self.assertEqual(len(result.candidates), 2)
+        for fixture in result.candidates:
+            self.assertEqual(fixture.kickoff_utc.date(), date(2026, 9, 17))
+
     def test_snapshot_round_trips_through_cache(self) -> None:
         snapshot = load_recorded_snapshot()
         with tempfile.TemporaryDirectory() as directory:

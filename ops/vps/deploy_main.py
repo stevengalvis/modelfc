@@ -29,6 +29,9 @@ REMOTE = "https://github.com/stevengalvis/modelfc.git"
 ROOT = Path("/srv/modelfc")
 RELEASES = ROOT / "releases"
 CURRENT = ROOT / "current"
+PREVIOUS = ROOT / "previous"
+SYSTEMD_UNIT_DIR = Path("/etc/systemd/system")
+DEFAULT_RETAIN_RELEASES = 5
 CONTROL = Path("/var/lib/modelfc-deploy")
 REPORTS = CONTROL / "reports"
 STATE = Path("/root/modelfc-state")
@@ -45,6 +48,8 @@ TEST_OUTPUT = REPORTS / "test-result.json"
 TEST_STDERR_LIMIT = 65536
 DIAGNOSTIC_LIMIT = 4096
 DIAGNOSTIC_IDS = 8
+# Two accepted module spellings per declaration; bounded separately from output.
+TEST_IDENTIFIER_LIMIT = 8192
 TEST_ID = re.compile(r"(?:tests\.)?test_[A-Za-z0-9_]+\.[A-Za-z_][A-Za-z0-9_]*\.test[A-Za-z0-9_]*\Z")
 ACQUISITION = Path("/run/modelfc-acquisition")
 MOUNT_HELPER = Path("/opt/modelfc-deploy/acquisition_mount.py")
@@ -64,9 +69,10 @@ REASONS = {"OK", "ALREADY_CURRENT", "SUPERSEDED", "INVALID_REQUEST", "DEPLOYMENT
 
 
 class Failure(Exception):
-    def __init__(self, code, tests_run=0):
+    def __init__(self, code, tests_run=0, failure_diagnostics=None):
         self.code = code if code in REASONS else "INTERNAL_ERROR"
         self.tests_run = tests_run
+        self.failure_diagnostics = failure_diagnostics
         super().__init__(self.code)
 
 
@@ -1256,7 +1262,8 @@ def tests(release, sha, *, request=REQUEST, output=TEST_OUTPUT, service=SERVICE,
                 if len(json.dumps(record).encode("ascii")) + 1 > DIAGNOSTIC_LIMIT:
                     raise Failure("STATE_BOUNDARY_FAILED")
                 write_json(request.parent / "last-test-failure.json", record)
-            raise Failure("TESTS_FAILED", value["tests_run"])
+            raise Failure("TESTS_FAILED", value["tests_run"],
+                          public_failure_diagnostics(value.get("diagnostics"), value["tests_run"]))
         if not service_ok:
             raise Failure("STATE_BOUNDARY_FAILED")
         return value["tests_run"]
@@ -1356,6 +1363,87 @@ def report(sha):
                 state_boundary_enforced=False, reason="INVALID_REQUEST")
 
 
+def _release_id_name(value, *, releases=RELEASES):
+    if value is None:
+        return None
+    name = value.name if isinstance(value, Path) else str(value)
+    return name if RELEASE_ID.fullmatch(name) else None
+
+
+def systemd_referenced_releases(*, releases=RELEASES, unit_dir=SYSTEMD_UNIT_DIR):
+    """Return release directory names referenced by systemd unit/drop-in files, or None on read failure."""
+    referenced = set()
+    try:
+        if not unit_dir.is_dir():
+            return None
+        prefix = re.escape(str(releases).rstrip("/")) + r"/([0-9a-f]{40}-[0-9a-f]{12})(?![0-9a-f-])"
+        pattern = re.compile(prefix)
+        for entry in unit_dir.iterdir():
+            files = []
+            if entry.is_file():
+                files.append(entry)
+            elif entry.is_dir() and entry.name.endswith(".d"):
+                files.extend(p for p in entry.iterdir() if p.is_file())
+            for unit_file in files:
+                text = unit_file.read_text(encoding="utf-8", errors="ignore")
+                for match in pattern.finditer(text):
+                    referenced.add(match.group(1))
+    except OSError:
+        return None
+    return referenced
+
+
+def prune_releases(*, releases=RELEASES, current=CURRENT, previous=None,
+                   keep=DEFAULT_RETAIN_RELEASES, protected=(),
+                   unit_dir=SYSTEMD_UNIT_DIR):
+    """Remove retired ModelFC releases beyond keep while preserving active, rollback, pinned, and systemd-referenced releases."""
+    if not isinstance(keep, int) or isinstance(keep, bool) or keep < 1:
+        raise ValueError("invalid_keep_count")
+    if releases.is_symlink() or not releases.is_dir():
+        return []
+    systemd_refs = systemd_referenced_releases(releases=releases, unit_dir=unit_dir)
+    if systemd_refs is None:
+        # Fail closed: never prune if systemd unit references could not be inspected.
+        return []
+
+    pinned = set(systemd_refs)
+    active, _ = current_release(current=current, releases=releases)
+    if active is not None:
+        pinned.add(active.name)
+    prev_name = _release_id_name(previous, releases=releases)
+    if prev_name is not None:
+        pinned.add(prev_name)
+    prev_link = releases.parent / "previous"
+    if prev_link.is_symlink():
+        try:
+            target = prev_link.resolve()
+            if target.parent == releases.resolve() and RELEASE_ID.fullmatch(target.name):
+                pinned.add(target.name)
+        except OSError:
+            return []
+    for item in protected:
+        name = _release_id_name(item, releases=releases)
+        if name is not None:
+            pinned.add(name)
+
+    candidates = []
+    for entry in releases.iterdir():
+        if entry.is_symlink() or not entry.is_dir() or RELEASE_ID.fullmatch(entry.name) is None:
+            continue
+        candidates.append((entry.lstat().st_mtime, entry.name, entry))
+    candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    for _, name, _ in candidates[:keep]:
+        pinned.add(name)
+
+    pruned = []
+    for _, name, path in candidates:
+        if name in pinned:
+            continue
+        shutil.rmtree(path)
+        pruned.append(name)
+    return pruned
+
+
 def deploy(sha, *, root=ROOT, releases=RELEASES, current=CURRENT, control=CONTROL,
            remote=REMOTE, check_boundary=boundary, test_runner=None, tip_reader=None):
     value = report(sha)
@@ -1442,6 +1530,10 @@ def deploy(sha, *, root=ROOT, releases=RELEASES, current=CURRENT, control=CONTRO
                 _, value["final_sha"] = current_release(current=current, releases=releases)
             value.update(status="PASS", reason="OK", final_sha=sha,
                          promotion_status="PROMOTED")
+            try:
+                prune_releases(releases=releases, current=current, previous=active)
+            except (OSError, Failure, ValueError):
+                pass
     except Failure as error:
         value.update(status="FAIL", reason=error.code)
         if error.code == "SUPERSEDED":
@@ -1449,6 +1541,8 @@ def deploy(sha, *, root=ROOT, releases=RELEASES, current=CURRENT, control=CONTRO
         if error.code == "TESTS_FAILED":
             value["tests_status"] = "FAIL"
             value["tests_run"] = error.tests_run
+            if error.failure_diagnostics is not None:
+                value["failure_diagnostics"] = error.failure_diagnostics
     except Exception:
         value.update(status="FAIL", reason="INTERNAL_ERROR")
     finally:
@@ -1463,6 +1557,8 @@ def deploy(sha, *, root=ROOT, releases=RELEASES, current=CURRENT, control=CONTRO
                     shutil.rmtree(candidate)
             except (OSError, Failure):
                 value.update(status="FAIL", reason="INTERNAL_ERROR")
+    if value["reason"] != "TESTS_FAILED":
+        value.pop("failure_diagnostics", None)
     return value
 
 
@@ -1698,16 +1794,26 @@ def test_identifiers(release):
             tree = ast.parse(data)
         except (OSError, SyntaxError, ValueError):
             continue
-        for cls in tree.body:
-            if not isinstance(cls, ast.ClassDef):
-                continue
-            for method in cls.body:
-                if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    name = f"{path.stem}.{cls.name}.{method.name}"
-                    if len(name) <= 154 and TEST_ID.fullmatch(name):
-                        names.update((name, "tests." + name))
-                        if len(names) >= 4096:
-                            return names
+        classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
+        for cls in classes.values():
+            # unittest reports inherited methods under the concrete subclass.
+            # Follow only literal same-file bases, never imports or evaluated code.
+            pending, seen = [cls.name], set()
+            while pending and len(seen) < 64:
+                current = pending.pop()
+                if current in seen or current not in classes:
+                    continue
+                seen.add(current)
+                node = classes[current]
+                for method in node.body:
+                    if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        name = f"{path.stem}.{cls.name}.{method.name}"
+                        if len(name) <= 154 and TEST_ID.fullmatch(name):
+                            names.update((name, "tests." + name))
+                            if len(names) >= TEST_IDENTIFIER_LIMIT:
+                                return names
+                pending.extend(base.id for base in node.bases if isinstance(base, ast.Name)
+                               and base.id in classes and base.id not in seen)
     return names
 
 
@@ -1769,6 +1875,23 @@ def valid_test_diagnostics(value, allowed):
             and all(isinstance(name, str) and len(name) <= 160 and TEST_ID.fullmatch(name)
                     and name in allowed for name in value["test_ids"])
             and len(set(value["test_ids"])) == len(value["test_ids"]))
+
+
+def public_failure_diagnostics(diagnostic, tests_run):
+    """Project already source-validated evidence; never read a previous attempt's file."""
+    if not diagnostic or "classification" not in diagnostic:
+        return None  # Older installed harnesses cannot supply this version of evidence.
+    value = json.loads(json.dumps(diagnostic))
+    value["tests_run"] = tests_run if value["count_known"] else None
+    value["truncated"] |= len(value["test_ids"]) > 4
+    value["test_ids"] = value["test_ids"][:4]
+    if "progress" in value:
+        value["truncated"] |= len(value["progress"]["slowest"]) > 4
+        value["progress"]["slowest"] = value["progress"]["slowest"][:4]
+    # Leave ample space for the fixed report fields inside the unchanged 4096 cap.
+    if len(json.dumps(value).encode("ascii")) > 3000:
+        return None
+    return value
 
 
 def run_tests():
@@ -1848,7 +1971,10 @@ def main():
     requested = os.environ.get("SSH_ORIGINAL_COMMAND", "")
     match = re.fullmatch(r"deploy stevengalvis/modelfc ([0-9a-f]{40})", requested)
     value = deploy(match.group(1) if match else "")
-    print(json.dumps({field: value[field] for field in FIELDS}, sort_keys=True))
+    public = {field: value[field] for field in FIELDS}
+    if "failure_diagnostics" in value:
+        public["failure_diagnostics"] = value["failure_diagnostics"]
+    print(json.dumps(public, sort_keys=True))
     return 0  # The workflow validates this one fixed-field report.
 
 

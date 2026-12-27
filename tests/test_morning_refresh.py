@@ -1,11 +1,14 @@
 """Offline capped dispatch, real entrypoints and durable interrupted reservations."""
+from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor
+from io import StringIO
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import threading
 import unittest
 from unittest.mock import patch
@@ -13,6 +16,87 @@ from unittest.mock import patch
 from modelfc import corner_refresh as refresh, refresh_attempts as attempts, morning_refresh as morning
 from modelfc.corner_data import CornerDataConfig
 from tests import test_refresh_cadence as cadence_fixtures
+from tests.test_automatic_research_settlement import FixedRefreshDatetime
+
+
+class MorningMainTests(unittest.TestCase):
+    now = datetime(2026, 11, 26, 6, tzinfo=timezone.utc)
+    healthy = {
+        'league': 'E1', 'status': 'updated', 'checked_at': now.isoformat(),
+        'latest_match': '2026-11-25', 'settlement_eligibility': 'VERIFIED_FINAL_SCORES',
+        'matches': 20, 'added': 1, 'corrected': 0,
+    }
+    unrelated = {'league': 'SP1', 'status': 'failed', 'error': 'retained failure'}
+
+    def assert_main(self, result, expected_exit, *, enabled=True):
+        expected_output = json.dumps(result, sort_keys=True)
+        with TemporaryDirectory(dir=Path.cwd()) as directory:
+            root = Path(directory)
+            policy = root / 'policy.json'
+            policy.write_text(json.dumps({**morning.POLICY, 'enabled': enabled}))
+            config = CornerDataConfig(root, ('E1', 'SP1'), 14)
+            output = StringIO()
+            with (patch.object(morning, 'load_data_config', return_value=config),
+                  patch.object(morning, 'run', return_value=result),
+                  patch.object(morning, 'datetime') as clock,
+                  redirect_stdout(output)):
+                clock.now.return_value = self.now
+                exit_code = morning.main(['--config', str(root / 'config.json'),
+                                          '--state-dir', str(root), '--policy', str(policy)])
+        self.assertEqual(exit_code, expected_exit)
+        self.assertEqual(output.getvalue(), expected_output + '\n')
+        self.assertEqual(json.dumps(result, sort_keys=True), expected_output)
+
+    def test_healthy_e1_ignores_retained_failure(self):
+        report = {'results': [self.unrelated, self.healthy]}
+        self.assertTrue(refresh.format_report(report, self.now.date(), 14)[1])
+        self.assert_main({'status': 'NEEDED', 'report': report}, 0)
+
+    def test_failed_stale_or_unhealthy_e1_returns_failure(self):
+        for changes in (
+                {'status': 'failed', 'error': 'delivery failed'},
+                {'latest_match': '2026-11-11'},
+                {'checked_at': '2026-11-11T06:00:00+00:00'},
+                {'settlement_eligibility': 'FINAL_SCORE_CONFLICT'}):
+            with self.subTest(changes=changes):
+                report = {'results': [{**self.healthy, **changes}]}
+                self.assertTrue(refresh.format_report(report, self.now.date(), 14)[1])
+                self.assert_main({'status': 'NEEDED', 'report': report}, 1)
+
+    def test_missing_or_invalid_e1_evidence_returns_failure(self):
+        for rows in (
+                [], [dict(self.healthy, league='SP1')],
+                [{'league': 'E1', 'status': 'updated'}],
+                [dict(self.healthy, checked_at='invalid')],
+                [self.healthy, self.healthy]):
+            with self.subTest(rows=rows):
+                self.assert_main({'status': 'NEEDED', 'report': {'results': rows}}, 1)
+
+    def test_noop_without_report_returns_success(self):
+        for status in ('DISABLED', 'OUTSIDE_SLOT'):
+            with self.subTest(status=status):
+                self.assert_main({'status': status, 'provider_requests': 0}, 0,
+                                 enabled=status != 'DISABLED')
+
+    def test_missing_policy_path_is_omitted_from_cli_output(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = root / 'config.json'
+            config.write_text(json.dumps({
+                'data_directory': str(root), 'leagues': ['E1'], 'max_age_days': 14,
+            }))
+            policy = root / 'private-morning-refresh-policy-missing.json'
+            result = subprocess.run(
+                [sys.executable, '-m', 'modelfc.morning_refresh', '--config', str(config),
+                 '--state-dir', str(root), '--policy', str(policy)],
+                capture_output=True, text=True, timeout=20,
+            )
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(json.loads(result.stdout), {
+            'status': 'REJECTED', 'reason': 'CLI_INPUT_REJECTED',
+        })
+        self.assertNotIn(str(policy), result.stdout)
+        self.assertNotIn(str(policy), result.stderr)
 
 
 class MorningTests(unittest.TestCase):
@@ -221,6 +305,10 @@ class MorningTests(unittest.TestCase):
         self.assertIsNone(shown['last_refresh_at'])
         self.assertIn('REFRESH_STATUS_UNAVAILABLE',{w['code'] for w in shown['warnings']})
 
+    @patch('modelfc.corner_refresh.datetime', FixedRefreshDatetime)
+    @patch('modelfc.refresh_attempts.datetime', FixedRefreshDatetime)
+    @patch('modelfc.refresh_result_evidence.datetime', FixedRefreshDatetime)
+    @patch('modelfc.research_settlement.datetime', FixedRefreshDatetime)
     def test_conflicting_final_score_blocks_settlement_but_missing_corners_do_not(self):
         original=self.f.immutable()
         conflicting=self.f.payload.replace(b',2,1,H,6,3',b',2,0,H,6,3')
@@ -234,9 +322,10 @@ class MorningTests(unittest.TestCase):
         with patch.object(refresh,'urlopen',return_value=Response()):
             result=morning.run(self.f.config,self.f.state,{**morning.POLICY,'enabled':True},retain_result_evidence=True)
         row=result['report']['results'][0]
+        self.assertFalse(row['stale'])
         self.assertEqual(row['settlement_eligibility'],'FINAL_SCORE_CONFLICT')
         self.assertEqual(row['result_availability'],'RESULTS_PENDING_AT_SOURCE')
-        self.assertTrue(refresh.format_report(result['report'],datetime.now(timezone.utc).date(),14)[1])
+        self.assertTrue(refresh.format_report(result['report'],self.now.date(),14)[1])
         self.assertEqual(self.f.run_settlement()['reason'],'REFRESH_CALENDAR_CONFLICT_OR_UNVERIFIED')
         self.assertEqual(self.f.immutable(),original)
         with patch.object(refresh,'download_csv',side_effect=AssertionError('no retry')):
@@ -246,7 +335,7 @@ class MorningTests(unittest.TestCase):
         self.target.unlink()  # Fresh synthetic publication, never remove real known counts.
         conflicting=self.f.payload.replace(b',6,3',b',,')
         with patch.object(attempts,'datetime') as clock,patch.object(refresh,'urlopen',return_value=Response()):
-            clock.now.return_value=datetime.now(timezone.utc)+timedelta(days=1)
+            clock.now.return_value=self.now+timedelta(days=1)
             result=morning.run(self.f.config,self.f.state,{**morning.POLICY,'enabled':True},retain_result_evidence=True)
         self.assertEqual(result['report']['results'][0]['settlement_eligibility'],'VERIFIED_FINAL_SCORES')
         self.assertEqual(result['report']['results'][0]['result_availability'],'RESULTS_PENDING_AT_SOURCE')
@@ -387,8 +476,7 @@ urllib.request.build_opener=lambda *handlers: type('SavedOpener',(),{'open':stat
                 env=environ or env,capture_output=True,text=True,timeout=20)
         extra=['--state-dir',str(self.f.state),'--policy',str(policy)]
         first=command('modelfc.morning_refresh',extra)
-        # Other leagues UNKNOWN keeps global health nonzero, while E1 succeeded.
-        self.assertEqual(first.returncode,1,first.stderr+first.stdout)
+        self.assertEqual(first.returncode,0,first.stderr+first.stdout)
         self.assertEqual(json.loads(first.stdout)['report']['results'][0]['status'],'updated')
         self.assertEqual(command('modelfc.corner_refresh').returncode,0)
         self.assertEqual(command('modelfc.corner_refresh').returncode,0)

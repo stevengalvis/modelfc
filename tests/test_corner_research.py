@@ -69,9 +69,123 @@ class ResearchTests(unittest.TestCase):
         self.assertIsNone(detail['settlement'])
         self.assertGreater(len(detail['observations'][0]['decisions']), 0)
         self.assertEqual(detail['observations'][0]['policy']['minimum_no_vig_edge'], .05)
+        for target in detail['champion']['targets']:
+            if target['status'] == 'SUPPORTED':
+                self.assertEqual(target['descriptive_history'], {
+                    'sample_size': 0, 'wins': 0, 'losses': 0, 'pushes': 0,
+                    'warnings': ['NO_SETTLED_PAIRED_EVIDENCE'],
+                })
         self.assertNotIn('raw_response', json.dumps(detail))
         self.assertNotIn(str(self.state), json.dumps(detail))
         self.assertEqual(summary['coverage']['settled_predictions'], 0)
+
+    def test_fixture_target_history_uses_visible_matching_unique_fixtures(self):
+        self.run_pilot()
+        identity = self.snapshot()
+        manifest, loaded = research._load(self.state, identity)
+        current = deepcopy(loaded[0])
+        prediction = current['prediction']
+        prediction['created_at_utc'] = '2026-10-01T12:00:00+00:00'
+        prediction['fixture']['kickoff_at'] = '2026-10-02T12:00:00+00:00'
+        target = deepcopy(current['targets'][0])
+        target.update(status='SUPPORTED', market_type='TEAM_TOTAL', team_side='HOME',
+                      direction='OVER', line=4.0)
+        current['targets'] = [target]
+        current['outcome'] = None
+        current['outcome_chain'] = []
+
+        def prior(fixture_id, actual, *, recorded='2026-09-29T12:00:00+00:00'):
+            row = deepcopy(current)
+            p = row['prediction']
+            p['prediction_id'] = fixture_id.zfill(32)
+            p['created_at_utc'] = '2026-09-27T12:00:00+00:00'
+            p['fixture']['provider_fixture_id'] = fixture_id
+            p['fixture']['kickoff_at'] = '2026-09-28T12:00:00+00:00'
+            row['targets'][0]['materialized_at_utc'] = '2026-09-27T12:00:00+00:00'
+            outcome = {
+                'outcome_id': 'initial-' + fixture_id, 'supersedes_outcome_id': None,
+                'recorded_at_utc': recorded, 'status': 'COMPLETED',
+                'capture': {'analysis_id': p['analysis_id'], **p['capture_reference']},
+                'fixture': deepcopy(p['fixture']),
+                'result': {'home_corners': actual, 'away_corners': 1},
+            }
+            row['outcome_chain'] = [outcome]
+            row['outcome'] = outcome
+            return row
+
+        win, loss, push = prior('1', 6), prior('2', 2), prior('3', 4)
+        duplicate = deepcopy(win)
+        duplicate['prediction']['prediction_id'] = 'f' * 32
+        # The later correction is in the snapshot but was unknown at creation.
+        correction = deepcopy(win['outcome_chain'][0])
+        correction.update(outcome_id='correction', supersedes_outcome_id='initial-1',
+                          recorded_at_utc='2026-10-02T12:00:00+00:00',
+                          result={'home_corners': 1, 'away_corners': 1})
+        win['outcome_chain'].append(correction)
+        win['outcome'] = correction
+        missing = prior('4', 8)
+        missing['outcome_chain'] = []
+        late_outcome = prior('5', 8, recorded='2026-10-01T12:00:01+00:00')
+        late_target = prior('6', 8)
+        late_target['targets'][0]['materialized_at_utc'] = '2026-10-01T12:00:01+00:00'
+        future_prediction = prior('7', 8)
+        future_prediction['prediction']['created_at_utc'] = prediction['created_at_utc']
+        future_fixture = prior('15', 8)
+        future_fixture['prediction']['fixture']['kickoff_at'] = prediction['created_at_utc']
+        premature_result = prior('16', 8, recorded='2026-09-28T11:59:59+00:00')
+        self_fixture = prior(prediction['fixture']['provider_fixture_id'], 8)
+        wrong_model = prior('8', 8)
+        wrong_model['prediction']['model']['version'] += '-other'
+        wrong_name = prior('9', 8)
+        wrong_name['prediction']['model']['name'] += '-other'
+        exclusions = [missing, late_outcome, late_target, future_prediction, future_fixture,
+                      premature_result, self_fixture, wrong_model, wrong_name]
+        for i, (field, value) in enumerate((('team_side', 'AWAY'), ('direction', 'UNDER'),
+                                             ('line', 4.5), ('status', 'UNSUPPORTED'),
+                                             ('market_type', 'MATCH_TOTAL')), 10):
+            row = prior(str(i), 8)
+            row['targets'][0][field] = value
+            exclusions.append(row)
+        rows = [current, win, duplicate, loss, push, *exclusions]
+        with patch.object(research, '_load', return_value=(manifest, rows)):
+            detail = research.inspect_fixture(self.state, identity, prediction['prediction_id'])
+        history = detail['champion']['targets'][0]['descriptive_history']
+        self.assertEqual(history, {'sample_size': 3, 'wins': 1, 'losses': 1, 'pushes': 1,
+                                   'warnings': ['LOW_SAMPLE_DESCRIPTIVE_ONLY']})
+        with patch.object(research, '_load', return_value=(manifest, list(reversed(rows)))), \
+                patch.object(research, 'LOW_SAMPLE_N', 3):
+            history = research.inspect_fixture(self.state, identity, prediction['prediction_id'])['champion']['targets'][0]['descriptive_history']
+        self.assertEqual(history['warnings'], [])
+        self.assertEqual((history['sample_size'], history['wins'], history['losses'], history['pushes']), (3, 1, 1, 1))
+
+        # The exact same line on the away side and in the other direction is separate.
+        alternate = deepcopy(target)
+        alternate.update(target_id='alternate', team_side='AWAY', direction='UNDER')
+        current['targets'].append(alternate)
+        unsupported = deepcopy(target)
+        unsupported.update(target_id='unsupported', status='UNSUPPORTED')
+        current['targets'].append(unsupported)
+        for row in (win, loss, push):
+            row['targets'].append(deepcopy(alternate))
+            row['targets'][-1]['materialized_at_utc'] = '2026-09-27T12:00:00+00:00'
+        with patch.object(research, '_load', return_value=(manifest, rows)):
+            rendered = research.inspect_fixture(self.state, identity, prediction['prediction_id'])['champion']['targets']
+        histories = {item['target_id']: item['descriptive_history'] for item in rendered if item['status'] == 'SUPPORTED'}
+        self.assertEqual((histories['alternate']['sample_size'], histories['alternate']['wins'],
+                          histories['alternate']['losses'], histories['alternate']['pushes']), (3, 3, 0, 0))
+        self.assertNotIn('descriptive_history', next(item for item in rendered if item['target_id'] == 'unsupported'))
+        current['targets'].pop()
+        current['targets'].pop()
+
+        # A correction visible at the exact cutoff is used, not its older parent.
+        correction['recorded_at_utc'] = '2026-10-01T14:00:00+02:00'
+        with patch.object(research, '_load', return_value=(manifest, [current, duplicate, win])):
+            history = research.inspect_fixture(self.state, identity, prediction['prediction_id'])['champion']['targets'][0]['descriptive_history']
+        self.assertEqual((history['sample_size'], history['wins'], history['losses'], history['pushes']), (1, 0, 1, 0))
+        correction['recorded_at_utc'] = '2026-09-28T11:00:00+00:00'
+        with patch.object(research, '_load', return_value=(manifest, [current, win])):
+            with self.assertRaisesRegex(research.ResearchError, 'INVALID_OUTCOME_CHRONOLOGY'):
+                research.inspect_fixture(self.state, identity, prediction['prediction_id'])
 
     def test_settled_metric_and_hypothetical_report_parity(self):
         self.run_pilot()
@@ -92,12 +206,15 @@ class ResearchTests(unittest.TestCase):
         self.run_pilot()
         identity = self.snapshot()
         before = research.research_summary(self.state, identity)
+        pid = self.manifest(identity)['entries'][0]['prediction']['id']
+        detail = research.inspect_fixture(self.state, identity, pid)
         self.now = self.now.replace(hour=10)
         self.run_pilot()
         self.after_kickoff()
         self.run_pilot()
         with patch.object(research, 'existing_read_lock', side_effect=AssertionError('analysis must not lock')):
             self.assertEqual(research.research_summary(self.state, identity), before)
+            self.assertEqual(research.inspect_fixture(self.state, identity, pid), detail)
         newer = research.research_summary(self.state, self.snapshot())
         self.assertEqual(newer['coverage']['settled_predictions'], 1)
         self.assertEqual(newer['market_decisions']['observation_snapshots'], 2)
@@ -210,6 +327,8 @@ class ResearchTests(unittest.TestCase):
         with patch.object(research, 'MAX_RESPONSE_BYTES', 1):
             with self.assertRaises(research.ResearchError):
                 research.research_summary(self.state, identity)
+            with self.assertRaisesRegex(research.ResearchError, 'RESEARCH_OUTPUT_LIMIT'):
+                research.inspect_fixture(self.state, identity, self.manifest(identity)['entries'][0]['prediction']['id'])
 
     def test_legacy_context_is_unknown_not_reconstructed(self):
         self.run_pilot()

@@ -18,11 +18,12 @@ from modelfc.ledger_storage import (LedgerError, ensure_directory, git_commit_sh
                                     ledger_lock, read_json_record, write_new_record)
 from modelfc.odds_calendar import publish as publish_odds_calendar
 from modelfc.offline_forecasts import KnownFixture, load_history_bytes, prepare_forecast
-from modelfc.providers.football_data_calendar import FootballDataCalendarClient
+from modelfc.providers.football_data_calendar import CalendarFetchRejected, FootballDataCalendarClient
 from modelfc.providers.sportmonks_results import SportmonksRecentResultsClient, SportmonksRejected, validate_bindings
 from modelfc.research_predictions import publish as publish_prediction
 from modelfc.research_predictions import load_prepared
-from modelfc.supplemental_history import augment_sources, load_results, publish_result
+from modelfc.supplemental_history import (SupplementalCsvConflict, augment_sources,
+                                        load_results, publish_result)
 
 
 CONFIG_VERSION = 1
@@ -437,7 +438,10 @@ def run_once(*, state_dir, data_config_path, configuration, sportmonks_token,
         receipt["status"] = "BLOCKED"
         receipt["reason"] = error.reason
         receipt["retry_after_utc"] = error.retry_at.isoformat() if error.retry_at else None
-    except (ForecastRunRejected, AcquisitionRejected) as error:
+    except SupplementalCsvConflict:
+        # All augmentation boundaries fail closed; never serialize exception text.
+        receipt["reason"] = "SUPPLEMENTAL_CSV_CONFLICT"
+    except (ForecastRunRejected, AcquisitionRejected, CalendarFetchRejected) as error:
         receipt["reason"] = str(error)
     except (OSError, ValueError, TypeError, KeyError, LedgerError):
         receipt["reason"] = "FORECAST_RUN_REJECTED"

@@ -24,6 +24,13 @@ SCHEMA_VERSION = 1
 PROVIDER = "sportmonks"
 
 
+class SupplementalCsvConflict(ValueError):
+    """Validated supplemental values disagree with an installed CSV result."""
+
+    def __init__(self):
+        super().__init__("SUPPLEMENTAL_CSV_CONFLICT")
+
+
 def _sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
@@ -195,6 +202,7 @@ def augment_sources(sources: tuple[tuple[str, bytes], ...],
         if key in installed:
             raise ValueError("SUPPLEMENTAL_HISTORY_REJECTED")
         installed[key] = values
+    archived_keys = set(installed)
     calendar_by_kickoff = {(match.kickoff, match.home, match.away): match
                            for match in calendar.matches}
     added = []
@@ -209,8 +217,10 @@ def augment_sources(sources: tuple[tuple[str, bytes], ...],
                 or match.goals != values[:2]):
             raise ValueError("SUPPLEMENTAL_CALENDAR_CONFLICT")
         if record.key in installed:
-            if installed[record.key] != values:
-                raise ValueError("SUPPLEMENTAL_CSV_CONFLICT")
+            # Archived CSV rows take precedence for corners when goals agree.
+            comparison = slice(2) if record.key in archived_keys else slice(None)
+            if installed[record.key][comparison] != values[comparison]:
+                raise SupplementalCsvConflict()
             continue
         row = {name: "" for name in fields}
         row.update(Div="E1", Date=record.match_date.strftime("%d/%m/%Y"),

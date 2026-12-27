@@ -4,6 +4,8 @@ ModelFC is an experimental football forecasting project intended to compare
 statistical models, simulation techniques, and future AI-agent approaches to
 probabilistic forecasting.
 
+For the supervised coding worker and its inactive-by-default task bridge, see [bounded worker documentation](ops/bounded_worker/README.md) and [bridge setup and safety requirements](ops/bounded_worker/BRIDGE.md).
+
 The shared frontend/backend contract for the internal corner-analysis product
 is documented in [API_V1.md](API_V1.md).
 
@@ -370,6 +372,14 @@ Add `--min-history N` to change the warm-up. For the Poisson baseline,
 `--max-corners N` changes the upper end of the normalized count distribution.
 For any venue-and-opponent model, `--smoothing-matches N` changes the
 positive pseudo-match weight from its default of `5.0`.
+
+Add `--json` to emit one JSON object with the model, evaluation settings, and
+full-precision metrics. Unavailable or non-finite metrics are reported as `null`.
+
+```sh
+PYTHONPATH=src python3 -m modelfc.corner_evaluation \
+  E0_2223.csv E0.csv E0_2425.csv E0_2526.csv --model poisson --json
+```
 
 MAE is the average absolute difference between predicted and observed corners,
 in corners; lower is better. RMSE is the square root of the average squared

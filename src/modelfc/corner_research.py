@@ -514,6 +514,62 @@ def segment_comparison(state_dir: str | Path, snapshot_id: str, segment: str) ->
     return _guard(operation)
 
 
+def _target_history(rows, prediction, targets):
+    """Summarize frozen matching targets using results visible at prediction time."""
+    def key(target):
+        return (target["team_side"], target["direction"], target["line"])
+
+    wanted = {key(t) for t in targets if t["status"] == "SUPPORTED" and t["market_type"] == "TEAM_TOTAL"}
+    if not wanted:
+        return {}
+    samples = {item: {} for item in wanted}
+    cutoff = _time(prediction["created_at_utc"])
+    fixture = prediction["fixture"]
+    own_fixture = (fixture["provider"], fixture["competition"], fixture["provider_fixture_id"])
+    model = prediction["model"]
+    for row in rows:
+        prior = row["prediction"]
+        prior_fixture = prior["fixture"]
+        fixture_key = (prior_fixture["provider"], prior_fixture["competition"], prior_fixture["provider_fixture_id"])
+        if (fixture_key == own_fixture or prior["model"]["name"] != model["name"]
+                or prior["model"]["version"] != model["version"]
+                or _time(prior["created_at_utc"]) >= cutoff or _time(prior_fixture["kickoff_at"]) >= cutoff):
+            continue
+        matching = {key(t): t for t in row["targets"] if t["status"] == "SUPPORTED"
+                    and t["market_type"] == "TEAM_TOTAL" and key(t) in wanted
+                    and _time(t["materialized_at_utc"]) <= cutoff}
+        if not matching or not row["outcome_chain"]:
+            continue
+        chain, tip = _validated_chain(row["outcome_chain"])
+        by_id = {item["outcome_id"]: item for item in chain}
+        cursor = tip
+        while cursor is not None:
+            parent = by_id.get(cursor["supersedes_outcome_id"])
+            if parent is not None and _time(parent["recorded_at_utc"]) > _time(cursor["recorded_at_utc"]):
+                raise ResearchError("INVALID_OUTCOME_CHRONOLOGY")
+            cursor = parent
+        while tip is not None and _time(tip["recorded_at_utc"]) > cutoff:
+            tip = by_id.get(tip["supersedes_outcome_id"])
+        if tip is None or _time(tip["recorded_at_utc"]) < _time(prior_fixture["kickoff_at"]):
+            continue
+        _validated_outcome(prior, tip)
+        # Repeated predictions of one fixture contribute once. Prefer the most
+        # recently recorded visible result, with stable prediction tie-breakers.
+        rank = (_time(tip["recorded_at_utc"]), _time(prior["created_at_utc"]), prior["prediction_id"])
+        for item, target in matching.items():
+            previous = samples[item].get(fixture_key)
+            if previous is None or rank > previous[0]:
+                result, _ = _target_settlement(target, tip)
+                samples[item][fixture_key] = (rank, result)
+    histories = {}
+    for item, fixtures in samples.items():
+        results = [value[1] for value in fixtures.values()]
+        n = len(results)
+        histories[item] = {"sample_size": n, "wins": results.count("WIN"), "losses": results.count("LOSS"),
+                           "pushes": results.count("PUSH"), "warnings": _warnings(n)}
+    return histories
+
+
 def inspect_fixture(state_dir: str | Path, snapshot_id: str, prediction_id: str) -> dict[str, Any]:
     def operation():
         _identity(prediction_id)
@@ -523,9 +579,14 @@ def inspect_fixture(state_dir: str | Path, snapshot_id: str, prediction_id: str)
             raise ResearchError("PREDICTION_NOT_IN_SNAPSHOT")
         p, shadow, outcome = row["prediction"], row["shadow"], row["outcome"]
         targets = []
-        for target in sorted(row["targets"], key=lambda t: t["target_id"])[:MAX_FIXTURE_TARGETS]:
+        shown_targets = sorted(row["targets"], key=lambda t: t["target_id"])[:MAX_FIXTURE_TARGETS]
+        histories = _target_history(rows, p, shown_targets)
+        for target in shown_targets:
             result, actual = _target_settlement(target, outcome)
-            targets.append({key: target[key] for key in ("target_id", "market_type", "team_side", "team", "direction", "line", "status", "model_probability", "push_probability", "decisive_model_probability")} | {"result": result, "actual_corners": actual})
+            rendered = {key: target[key] for key in ("target_id", "market_type", "team_side", "team", "direction", "line", "status", "model_probability", "push_probability", "decisive_model_probability")} | {"result": result, "actual_corners": actual}
+            if target["status"] == "SUPPORTED" and target["market_type"] == "TEAM_TOTAL":
+                rendered["descriptive_history"] = histories[(target["team_side"], target["direction"], target["line"])]
+            targets.append(rendered)
         observations = []
         for item in row["observations"]:
             obs, assessment = item["observation"], item["assessment"]

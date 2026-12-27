@@ -26,13 +26,17 @@ def assess(raw, *, sources=(), enabled=False, **options):
     if enabled is not True:
         return result
     result['state'] = 'BLOCKED'
-    calendar_report = readiness(raw, **options)
+    next_day = options.pop('next_day', False)
+    calendar_report = readiness(raw, next_day=next_day, **options)
     result['calendar'] = calendar_report
     if calendar_report['validity'] != 'VALID':
         return result
     try:
         observed = utc(options['as_of'])
-        day = options['selected_day']
+        fixture_day = options['selected_day']
+        day = observed.astimezone(ZoneInfo('Europe/London')).date() if next_day is True else fixture_day
+        if type(next_day) is not bool or (next_day and fixture_day != day + timedelta(days=1)):
+            raise ValueError('scope')
         year = options['season_year']
         if day != observed.astimezone(ZoneInfo('Europe/London')).date():
             raise ValueError('scope')
@@ -88,7 +92,7 @@ def assess(raw, *, sources=(), enabled=False, **options):
             and not result['missing_season_sources'] and result['calendar_completeness'] == 'MATCHED_BEFORE_DAY'
             and latest is not None and (day-latest).days <= 14 and len(complete) >= 100)
         for match in calendar.matches:
-            if match.day != day:
+            if match.day != fixture_day:
                 continue
             eligible = (global_ok and match.status in {'TIMED', 'SCHEDULED'} and match.kickoff > observed
                         and by_name[match.home]['home_eligible'] and by_name[match.away]['away_eligible'])
@@ -106,10 +110,13 @@ def assess(raw, *, sources=(), enabled=False, **options):
 def main(argv=None):
     parser = _Parser(description=__doc__)
     parser.add_argument('--enable-offline-audit', action='store_true')
-    for name in ('bundle', 'bundle-sha256', 'contract', 'reviewed-contract-sha256', 'season-year', 'day', 'as-of'):
-        parser.add_argument('--'+name, required=True)
+    required_inputs = ('bundle', 'bundle-sha256', 'contract', 'reviewed-contract-sha256', 'season-year', 'day', 'as-of')
+    for name in required_inputs:
+        parser.add_argument('--'+name)
     parser.add_argument('--source', action='append', nargs=3, default=[], metavar=('CSV', 'SHA256', 'RETRIEVED_AT_OR_UNKNOWN'))
     args = parser.parse_args(argv)
+    if args.enable_offline_audit and any(getattr(args, name.replace('-', '_')) is None for name in required_inputs):
+        parser.error('enabled audit requires all evidence arguments')
     try:
         if not args.enable_offline_audit:
             report = assess(None)

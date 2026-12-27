@@ -59,7 +59,36 @@ class FootballDataCalendarClientTests(unittest.TestCase):
         payload = json.loads(value["payload"]); payload["matches"].pop()
         payload["resultSet"]["count"] -= 1
         opener = Mock(); opener.open.return_value = Response(json.dumps(payload).encode())
-        with self.assertRaisesRegex(CalendarFetchRejected, "CALENDAR_RESPONSE_REJECTED"):
+        with self.assertRaisesRegex(CalendarFetchRejected, r"^CALENDAR_RESPONSE_REJECTED_FIXTURE_COUNT$"):
+            FootballDataCalendarClient("private-token", opener=opener,
+                clock=lambda: NOW).fetch(2026, team_bindings=value["team_bindings"])
+
+    def test_response_rejection_reports_stage_without_provider_data(self):
+        value = fixture_bundle()
+        payload = json.loads(value["payload"])
+        payload["matches"][0]["status"] = "private-provider-value"
+        for raw, stage in ((b"\xff", "ENCODING"), (b"{", "PAYLOAD_JSON"),
+                           (json.dumps(payload).encode(), "FIXTURE_STATUS")):
+            opener = Mock(); opener.open.return_value = Response(raw)
+            with self.subTest(stage=stage), self.assertRaises(CalendarFetchRejected) as caught:
+                FootballDataCalendarClient("private-token", opener=opener,
+                    clock=lambda: NOW).fetch(2026, team_bindings=value["team_bindings"])
+            self.assertEqual(str(caught.exception), f"CALENDAR_RESPONSE_REJECTED_{stage}")
+            self.assertEqual(opener.open.call_count, 1)
+
+    def test_resultset_played_undercount_accepted_and_overcount_rejected(self):
+        value = fixture_bundle()
+        payload = json.loads(value["payload"])
+        payload["resultSet"]["played"] = 0
+        opener = Mock(); opener.open.return_value = Response(json.dumps(payload).encode())
+        fetched = FootballDataCalendarClient("private-token", opener=opener,
+            clock=lambda: NOW).fetch(2026, team_bindings=value["team_bindings"])
+        calendar = parse_calendar(fetched.raw, as_of=NOW)
+        self.assertEqual(sum(m.status == "FINISHED" for m in calendar.matches), 1)
+
+        payload["resultSet"]["played"] = 2
+        opener = Mock(); opener.open.return_value = Response(json.dumps(payload).encode())
+        with self.assertRaisesRegex(CalendarFetchRejected, r"^CALENDAR_RESPONSE_REJECTED_SUMMARY_PLAYED$"):
             FootballDataCalendarClient("private-token", opener=opener,
                 clock=lambda: NOW).fetch(2026, team_bindings=value["team_bindings"])
 

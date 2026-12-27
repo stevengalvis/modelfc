@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from modelfc import goal_totals as t
 from modelfc.acquisition_storage import fingerprint
-from modelfc.five_league_readiness import SavedQuotes
+from modelfc.five_league_readiness import Evidence, SavedQuotes, gate
 from tests.oddspapi_inventory_fixtures import NOW, metadata, market
 from tests.test_oddspapi_saved_response import saved_fixture
 from tests.test_shared_odds import sources, known
@@ -76,6 +76,86 @@ class TotalsTests(unittest.TestCase):
             self.assertEqual(league['markets']['goal_totals']['model'],'RESEARCH_ONLY')
             self.assertFalse(league['markets']['goal_totals']['validated'])
 
+    def test_readiness_summary_with_empty_evidence(self):
+        report = t.readiness({}, as_of=NOW)
+        self.assertEqual(report['goal_totals_summary'], {
+            'league_count': 5,
+            'history_states': {'MISSING': 5},
+            'calendar_states': {'MISSING': 5},
+            'input_issues': [
+                {'gate': 'calendar', 'state': 'MISSING', 'reason': 'CALENDAR_MISSING',
+                 'competitions': ['E0', 'E1', 'I1', 'MLS', 'SP1']},
+                {'gate': 'history', 'state': 'MISSING', 'reason': 'HISTORY_MISSING',
+                 'competitions': ['E0', 'E1', 'I1', 'MLS', 'SP1']},
+            ],
+            'valid_input_competitions': [],
+        })
+
+    def test_readiness_summary_counts_mixed_and_repeated_states(self):
+        evidence = {
+            'E1': Evidence('E1', 18, 2026, NOW.date(), stage='PLAYOFFS'),
+            'E0': Evidence('E0', 17, 2026, NOW.date(), stage='PLAYOFFS'),
+            'SP1': Evidence('SP1', 8, 2026, NOW.date(), provenance='SYNTHETIC'),
+        }
+        report = t.readiness(evidence, as_of=NOW)
+        self.assertEqual(report['goal_totals_summary'], {
+            'league_count': 5,
+            'history_states': {'INVALID': 2, 'MISSING': 3},
+            'calendar_states': {'INVALID': 2, 'UNSUPPORTED': 1, 'MISSING': 2},
+            'input_issues': [
+                {'gate': 'calendar', 'state': 'INVALID', 'reason': 'STAGE_UNSUPPORTED',
+                 'competitions': ['E0', 'E1']},
+                {'gate': 'calendar', 'state': 'MISSING', 'reason': 'CALENDAR_MISSING',
+                 'competitions': ['I1', 'MLS']},
+                {'gate': 'calendar', 'state': 'UNSUPPORTED', 'reason': 'CALENDAR_ADAPTER_UNQUALIFIED',
+                 'competitions': ['SP1']},
+                {'gate': 'history', 'state': 'INVALID', 'reason': 'STAGE_UNSUPPORTED',
+                 'competitions': ['E0', 'E1']},
+                {'gate': 'history', 'state': 'MISSING', 'reason': 'HISTORY_MISSING',
+                 'competitions': ['I1', 'MLS', 'SP1']},
+            ],
+            'valid_input_competitions': [],
+        })
+
+    def test_readiness_summary_orders_issues_and_valid_inputs(self):
+        valid = gate('VALID', 'CHECKED')
+        empty = gate('EMPTY', 'CALENDAR_EMPTY')
+        invalid = gate('INVALID', 'CALENDAR_REJECTED')
+        pin_rejected = gate('INVALID', 'CALENDAR_PIN_REJECTED')
+        rows = [
+            ('SP1', valid, empty),
+            ('MLS', gate('STALE', 'HISTORY_SOURCE_STALE'), valid),
+            ('I1', valid, invalid),
+            ('E1', valid, valid),
+            ('E0', valid, valid),
+            ('I1', valid, invalid),
+            ('E2', valid, pin_rejected),
+        ]
+        for order in (rows, reversed(rows)):
+            leagues = [
+                {'competition': code, 'markets': {'btts': {'gates': {'history': history_gate,
+                                                                    'calendar': calendar_gate}}}}
+                for code, history_gate, calendar_gate in order
+            ]
+            with patch.object(t, 'five_league_report', return_value={'leagues': leagues}):
+                summary = t.readiness({}, as_of=NOW)['goal_totals_summary']
+            self.assertEqual(summary['valid_input_competitions'], ['E0', 'E1'])
+            self.assertEqual(summary['input_issues'], [
+                {'gate': 'calendar', 'state': 'EMPTY', 'reason': 'CALENDAR_EMPTY',
+                 'competitions': ['SP1']},
+                {'gate': 'calendar', 'state': 'INVALID', 'reason': 'CALENDAR_PIN_REJECTED',
+                 'competitions': ['E2']},
+                {'gate': 'calendar', 'state': 'INVALID', 'reason': 'CALENDAR_REJECTED',
+                 'competitions': ['I1']},
+                {'gate': 'history', 'state': 'STALE', 'reason': 'HISTORY_SOURCE_STALE',
+                 'competitions': ['MLS']},
+            ])
+            for league in leagues:
+                totals = league['markets']['goal_totals']
+                self.assertEqual(totals['model'], 'RESEARCH_ONLY')
+                self.assertFalse(totals['validated'])
+                self.assertFalse(totals['live'])
+
     def test_prior_only_and_receipt_leakage(self):
         original = frozen()
         later = t.GoalObservation(replace(fixture(), fixture_id='future', kickoff=NOW), 9,9,
@@ -130,6 +210,31 @@ class TotalsTests(unittest.TestCase):
             s=replace(s,payload=raw,payload_sha256=fingerprint(raw),metadata=definitions,metadata_sha256=fingerprint(definitions))
             with self.assertRaises(ValueError,msg=change):t.consume(f,s,binding_raw=b,binding_sha256=fingerprint(b),line=4.5,as_of=NOW)
         with self.assertRaises(ValueError): t.consume(f,saved,binding_raw=binding,binding_sha256=fingerprint(binding),line=4.5,as_of=NOW+timedelta(minutes=16))
+
+    def test_regulation_settlement_on_both_sides_of_each_half_goal_line(self):
+        forecast = frozen()
+        kickoff = forecast.fixture.kickoff
+        cases = (
+            (1.5, 0, 1, False),
+            (1.5, 1, 1, True),
+            (2.5, 1, 1, False),
+            (2.5, 1, 2, True),
+            (3.5, 1, 2, False),
+            (3.5, 3, 1, True),
+            (4.5, 3, 1, False),
+            (4.5, 2, 3, True),
+        )
+        for line, home, away, expected_over in cases:
+            with self.subTest(line=line, home=home, away=away):
+                result = t.GoalObservation(
+                    forecast.fixture, home, away, kickoff + timedelta(hours=2),
+                    kickoff + timedelta(hours=3), 'd' * 64,
+                )
+                record = json.loads(t.settle(forecast, result, line=line))
+                self.assertIs(record['over_won'], expected_over)
+                self.assertEqual(record['line'], line)
+                self.assertEqual(record['period'], 'REGULATION')
+                self.assertIsNone(record['priced_return'])
 
     def test_immutable_regulation_settlement_separate_from_prices(self):
         f=frozen(); result=t.GoalObservation(f.fixture,3,2,f.fixture.kickoff+timedelta(hours=2),

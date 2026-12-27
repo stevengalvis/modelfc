@@ -1,0 +1,237 @@
+{
+  "current": {
+    "corner_forecasts._log_count_probability.count": {
+      "'1'": {
+        "exception": "ValueError",
+        "message": "count must be a non-negative integer"
+      },
+      "-1": {
+        "exception": "ValueError",
+        "message": "count must be a non-negative integer"
+      },
+      "0": {
+        "return_type": "float",
+        "status": "OK"
+      },
+      "1": {
+        "return_type": "float",
+        "status": "OK"
+      },
+      "2.5": {
+        "exception": "ValueError",
+        "message": "count must be a non-negative integer"
+      },
+      "False": {
+        "exception": "ValueError",
+        "message": "count must be a non-negative integer"
+      },
+      "None": {
+        "exception": "ValueError",
+        "message": "count must be a non-negative integer"
+      },
+      "True": {
+        "exception": "ValueError",
+        "message": "count must be a non-negative integer"
+      },
+      "float('nan')": {
+        "exception": "ValueError",
+        "message": "count must be a non-negative integer"
+      }
+    },
+    "negative_binomial_log_probability.count": {
+      "'1'": {
+        "exception": "ValueError",
+        "message": "count must be a non-negative integer"
+      },
+      "-1": {
+        "exception": "ValueError",
+        "message": "count must be a non-negative integer"
+      },
+      "0": {
+        "return_type": "float",
+        "status": "OK"
+      },
+      "1": {
+        "return_type": "float",
+        "status": "OK"
+      },
+      "2.5": {
+        "exception": "ValueError",
+        "message": "count must be a non-negative integer"
+      },
+      "False": {
+        "exception": "ValueError",
+        "message": "count must be a non-negative integer"
+      },
+      "None": {
+        "exception": "ValueError",
+        "message": "count must be a non-negative integer"
+      },
+      "True": {
+        "exception": "ValueError",
+        "message": "count must be a non-negative integer"
+      },
+      "float('nan')": {
+        "exception": "ValueError",
+        "message": "count must be a non-negative integer"
+      }
+    },
+    "negative_binomial_probabilities.max_corners": {
+      "'1'": {
+        "exception": "ValueError",
+        "message": "max_corners must be a non-negative integer"
+      },
+      "-1": {
+        "exception": "ValueError",
+        "message": "max_corners must be a non-negative integer"
+      },
+      "0": {
+        "return_type": "tuple",
+        "status": "OK"
+      },
+      "1": {
+        "return_type": "tuple",
+        "status": "OK"
+      },
+      "2.5": {
+        "exception": "ValueError",
+        "message": "max_corners must be a non-negative integer"
+      },
+      "False": {
+        "exception": "ValueError",
+        "message": "max_corners must be a non-negative integer"
+      },
+      "None": {
+        "exception": "ValueError",
+        "message": "max_corners must be a non-negative integer"
+      },
+      "True": {
+        "exception": "ValueError",
+        "message": "max_corners must be a non-negative integer"
+      },
+      "float('nan')": {
+        "exception": "ValueError",
+        "message": "max_corners must be a non-negative integer"
+      }
+    },
+    "rolling_corner_predictions.max_corners": {
+      "'1'": {
+        "exception": "ValueError",
+        "message": "max_corners must be a non-negative integer"
+      },
+      "-1": {
+        "exception": "ValueError",
+        "message": "max_corners must be a non-negative integer"
+      },
+      "0": {
+        "return_type": "list",
+        "status": "OK"
+      },
+      "1": {
+        "return_type": "list",
+        "status": "OK"
+      },
+      "2.5": {
+        "exception": "ValueError",
+        "message": "max_corners must be a non-negative integer"
+      },
+      "False": {
+        "exception": "ValueError",
+        "message": "max_corners must be a non-negative integer"
+      },
+      "None": {
+        "exception": "ValueError",
+        "message": "max_corners must be a non-negative integer"
+      },
+      "True": {
+        "exception": "ValueError",
+        "message": "max_corners must be a non-negative integer"
+      },
+      "float('nan')": {
+        "exception": "ValueError",
+        "message": "max_corners must be a non-negative integer"
+      }
+    },
+    "rolling_corner_predictions.min_history": {
+      "'1'": {
+        "exception": "ValueError",
+        "message": "min_history must be a positive integer"
+      },
+      "-1": {
+        "exception": "ValueError",
+        "message": "min_history must be a positive integer"
+      },
+      "0": {
+        "exception": "ValueError",
+        "message": "min_history must be a positive integer"
+      },
+      "1": {
+        "return_type": "list",
+        "status": "OK"
+      },
+      "2.5": {
+        "exception": "ValueError",
+        "message": "min_history must be a positive integer"
+      },
+      "False": {
+        "exception": "ValueError",
+        "message": "min_history must be a positive integer"
+      },
+      "None": {
+        "exception": "ValueError",
+        "message": "min_history must be a positive integer"
+      },
+      "True": {
+        "exception": "ValueError",
+        "message": "min_history must be a positive integer"
+      },
+      "float('nan')": {
+        "exception": "ValueError",
+        "message": "min_history must be a positive integer"
+      }
+    }
+  },
+  "historical_replay": {
+    "commit": "32ea1400ac54d6fd921360ee302ef5814388dc3e",
+    "min_history": 1,
+    "model": "team-average",
+    "rolling_corner_predictions.max_corners": {
+      "'1'": {
+        "return_type": "list",
+        "status": "OK"
+      },
+      "-1": {
+        "return_type": "list",
+        "status": "OK"
+      },
+      "0": {
+        "return_type": "list",
+        "status": "OK"
+      },
+      "1": {
+        "return_type": "list",
+        "status": "OK"
+      },
+      "2.5": {
+        "return_type": "list",
+        "status": "OK"
+      },
+      "False": {
+        "return_type": "list",
+        "status": "OK"
+      },
+      "None": {
+        "return_type": "list",
+        "status": "OK"
+      },
+      "True": {
+        "return_type": "list",
+        "status": "OK"
+      },
+      "float('nan')": {
+        "return_type": "list",
+        "status": "OK"
+      }
+    }
+  }
+}

@@ -1,7 +1,8 @@
-"""Private stdio MCP adapter for immutable Zeno research snapshots.
+"""Private stdio MCP adapter for Zeno research snapshots and current corner value.
 
 The trusted host binds one state directory. Tool arguments cannot select files or
 change the research cohort. Domain validation and metrics remain in corner_research.
+Current offers come from the validated prospective recommendation reader.
 """
 
 import asyncio
@@ -21,6 +22,7 @@ from mcp.shared.message import SessionMessage
 from mcp.types import JSONRPCRequest
 
 from modelfc import corner_research as research
+from modelfc import current_corner_value
 
 ID_PATTERN = r"^[0-9a-f]{32}$"
 MAX_MCP_RESULT_BYTES = research.MAX_RESPONSE_BYTES
@@ -61,12 +63,17 @@ _TOOLS = (
         inputSchema={"type": "object", "properties": {"snapshot_id": _ID, "prediction_id": _ID},
                      "required": ["snapshot_id", "prediction_id"], "additionalProperties": False},
         annotations=_READ),
+    Tool(name="current_corner_value", description=(
+        "Read up to three ranked current offers for upcoming E1 team-corner totals today in America/New_York."),
+        inputSchema={"type": "object", "properties": {}, "additionalProperties": False},
+        annotations=_READ),
 )
 _ARGUMENTS = {
     "create_research_snapshot": frozenset(),
     "research_summary": frozenset({"snapshot_id"}),
     "segment_comparison": frozenset({"snapshot_id", "segment"}),
     "inspect_fixture": frozenset({"snapshot_id", "prediction_id"}),
+    "current_corner_value": frozenset(),
 }
 
 
@@ -75,6 +82,8 @@ def _execute(state: Path, name: str, arguments: dict[str, Any]) -> dict[str, Any
         raise research.ResearchError("UNSUPPORTED_RESEARCH_TOOL")
     if not isinstance(arguments, dict) or arguments.keys() != _ARGUMENTS[name]:
         raise research.ResearchError("INVALID_RESEARCH_ARGUMENTS")
+    if name == "current_corner_value":
+        return current_corner_value.read(state)
     if name != "create_research_snapshot":
         for key in ("snapshot_id", "prediction_id"):
             if key in arguments and (not isinstance(arguments[key], str)
