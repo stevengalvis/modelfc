@@ -18,6 +18,12 @@ from modelfc.providers.oddspapi_saved_response import _json
 CONFIG = {'SP1': 'Europe/Madrid', 'I1': 'Europe/Rome'}
 MARKETS = ('corners', 'btts', 'goal_totals')
 
+# ZEN-58: only these native fixtures may precede the declared season start.
+_EARLY = {
+    'SP1': ('PD', 2014, '2026-08-16', '2026-08-15', {'564634', '564633'}),
+    'I1': ('SA', 2019, '2026-08-23', '2026-08-22', {'558629', '558632', '558631', '558636'}),
+}
+
 
 class CalendarRejected(ValueError):
     pass
@@ -34,6 +40,56 @@ def text(value):
 
 def fields(value, keys):
     return isinstance(value, dict) and set(value) == set(keys.split())
+
+
+def _reviewed_early_fixture(c, b, r, day, kickoff):
+    """Compare the exceptional normalized row with its pinned native row.
+
+    This is a consistency check for the exception, not source authentication.
+    Missing, duplicate or contradictory native data fails closed.
+    """
+    code, competition_id, start, early_day, ids = _EARLY[c['competition']]
+    if not (c['source'] == 'football-data.org' and c['season_year'] == 2026
+            and c['source_competition_id'] == str(competition_id)
+            and b['season_start'] == start and day.isoformat() == early_day
+            and type(r['matchday']) is int and r['matchday'] == 1 and r['fixture_id'] in ids):
+        return False
+    try:
+        native = _json(b['source_payload'])
+        competition = native['competition']
+        season_filter = native['filters']['season']
+        if not (type(competition['id']) is int and competition['id'] == competition_id
+                and competition['code'] == code and competition['type'] == 'LEAGUE'
+                and type(season_filter) in (int, str) and str(season_filter) == '2026'
+                and isinstance(native['matches'], list)):
+            return False
+        matches = [m for m in native['matches'] if isinstance(m, dict)
+                   and str(m.get('id')) == r['fixture_id']]
+        if len(matches) != 1 or type(matches[0]['id']) is not int:
+            return False
+        m = matches[0]
+        season, comp = m['season'], m['competition']
+        if not (type(comp['id']) is int and comp['id'] == competition_id and comp['code'] == code
+                and type(season['id']) is int and season['id'] > 0
+                and str(season['id']) == c['source_season_id']
+                and season['startDate'] == b['season_start'] and season['endDate'] == b['season_end']
+                and m['stage'] == b['stage'] and type(m['matchday']) is int
+                and m['matchday'] == r['matchday'] and _time(m['utcDate']) == kickoff):
+            return False
+        for side, native_side in (('home', 'homeTeam'), ('away', 'awayTeam')):
+            team = m[native_side]
+            if not (type(team['id']) is int and team['id'] > 0
+                    and str(team['id']) == r[side+'_id'] and team['name'] == r[side+'_name']):
+                return False
+        status = {'FINISHED': 'FT', 'TIMED': 'SCHEDULED', 'SCHEDULED': 'SCHEDULED',
+                  'POSTPONED': 'POSTPONED', 'CANCELLED': 'CANCELLED'}.get(m['status'])
+        score = m['score']['fullTime']
+        goals = [score['home'], score['away']]
+        return (status is not None and status == r['status']
+                and (all(type(v) is int and v >= 0 for v in goals) and goals == r['goals']
+                     if status == 'FT' else goals == [None, None] and r['goals'] is None))
+    except (ValueError, TypeError, KeyError, AttributeError, OverflowError, UnicodeError):
+        return False
 
 
 def calendar(e, observed):
@@ -74,7 +130,9 @@ def calendar(e, observed):
         require(fields(r, 'fixture_id kickoff matchday home_id home_name away_id away_name status goals'), 'FIXTURE_REJECTED')
         require(text(r['fixture_id']) and r['fixture_id'] not in ids, 'FIXTURE_IDENTITY_REJECTED')
         kickoff = _time(r['kickoff']); day = kickoff.astimezone(ZoneInfo(c['timezone'])).date()
-        require(first <= day <= last and type(r['matchday']) is int and 1 <= r['matchday'] <= 38, 'FIXTURE_TIME_REJECTED')
+        require(type(r['matchday']) is int and 1 <= r['matchday'] <= 38
+                and day <= last and (first <= day or _reviewed_early_fixture(c, b, r, day, kickoff)),
+                'FIXTURE_TIME_REJECTED')
         for side in ('home', 'away'):
             require(text(r[side+'_id']) and r[side+'_id'] in bindings
                     and r[side+'_name'] == bindings[r[side+'_id']]['source_name'], 'FIXTURE_MAPPING_REJECTED')

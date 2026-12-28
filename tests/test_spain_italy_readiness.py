@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from modelfc.acquisition_storage import encoded, fingerprint
 from modelfc.five_league_readiness import Evidence, SavedQuotes, report as shared_report
-from modelfc.spain_italy_readiness import report
+from modelfc.spain_italy_readiness import calendar, report
 from tests.test_five_league_readiness import e1, e0
 
 NOW = datetime(2026, 10, 22, 12, tzinfo=timezone.utc)
@@ -51,7 +51,166 @@ def league(e, **kwargs):
     return next(r for r in report({e.competition:e}, as_of=NOW, **kwargs)['leagues'] if r['competition']==e.competition)
 
 
+EARLY_NOW = datetime(2026, 8, 1, 12, tzinfo=timezone.utc)
+
+
+def early_sample(code):
+    """Synthetic native-shaped data; the reviewed fixture IDs alone are real."""
+    c, b, h = sample(code)
+    native_code, comp_id, start, kickoff, ids = (
+        ('PD', 2014, '2026-08-16', '2026-08-15T20:00:00Z', [564634, 564633])
+        if code == 'SP1' else
+        ('SA', 2019, '2026-08-23', '2026-08-22T20:00:00Z', [558629, 558632, 558631, 558636]))
+    c.update(source='football-data.org', source_competition_id=str(comp_id), source_season_id='999')
+    for i, team in enumerate(c['team_bindings']):
+        old = team['source_team_id']; team['source_team_id'] = str(10000+i)
+        for row in b['matches']:
+            for side in ('home', 'away'):
+                if row[side+'_id'] == old:
+                    row[side+'_id'] = team['source_team_id']
+    b.update({key: c[key] for key in ('source', 'source_competition_id', 'source_season_id')})
+    b.update(season_start=start, retrieved_at=EARLY_NOW.isoformat())
+    comp = {'id': comp_id, 'code': native_code, 'type': 'LEAGUE'}
+    native = {'filters': {'season': '2026'}, 'competition': comp.copy(), 'matches': []}
+    for row, fixture_id in zip(b['matches'], ids):
+        row.update(fixture_id=str(fixture_id), kickoff=kickoff, status='SCHEDULED', goals=None)
+        native['matches'].append({
+            'id': fixture_id, 'competition': comp.copy(),
+            'season': {'id': 999, 'startDate': start, 'endDate': b['season_end']},
+            'stage': 'REGULAR_SEASON', 'matchday': 1, 'utcDate': kickoff,
+            'homeTeam': {'id': int(row['home_id']), 'name': row['home_name']},
+            'awayTeam': {'id': int(row['away_id']), 'name': row['away_name']},
+            'status': 'TIMED', 'score': {'fullTime': {'home': None, 'away': None}},
+        })
+    return c, b, h, native
+
+
+def early_evidence(code, c, b, h, native):
+    b['source_payload'] = encoded(native).decode()
+    b['source_sha256'] = fingerprint(b['source_payload'].encode())
+    return replace(evidence(code, c, b, h), selected_day=EARLY_NOW.date())
+
+
 class SpainItalyTests(unittest.TestCase):
+    def test_reviewed_early_native_fixtures_for_both_leagues(self):
+        for code in ('SP1', 'I1'):
+            with self.subTest(code=code), patch('socket.socket', side_effect=AssertionError('network')):
+                c, b, h, native = early_sample(code)
+                e = early_evidence(code, c, b, h, native)
+                cal, mapping, rows = calendar(e, EARLY_NOW)
+                self.assertEqual(cal['state'], 'VALID')
+                self.assertEqual(cal['fixture_count'], 380)
+                self.assertEqual(mapping['state'], 'VALID')
+                self.assertFalse(cal['normalization_authenticated'])
+                self.assertEqual(len([r for r in rows if r['day'].isoformat() < b['season_start']]), len(native['matches']))
+                result = next(r for r in report({code: e}, as_of=EARLY_NOW)['leagues'] if r['competition'] == code)
+                for market in result['markets'].values():
+                    self.assertEqual(market['gates']['calendar']['state'], 'VALID')
+                    self.assertEqual(market['input_state'], 'UNSUPPORTED')
+                    self.assertFalse(market['validated']); self.assertFalse(market['live'])
+
+    def test_early_exception_rejects_mismatches(self):
+        changes = ('provider', 'competition', 'native_competition', 'native_code', 'filter', 'other_season',
+                   'season_id', 'missing_season', 'native_start', 'native_end', 'declared_start', 'fixture_id', 'other_league_id',
+                   'missing_fixture', 'duplicate_fixture', 'duplicate_string_id', 'native_id_type', 'round', 'native_round',
+                   'stage', 'kickoff', 'early_day', 'late_day', 'home_id', 'home_name', 'normalized_team',
+                   'swapped_teams', 'status', 'score', 'missing_score', 'empty_matches')
+        for code in ('SP1', 'I1'):
+            for change in changes:
+                with self.subTest(code=code, change=change):
+                    c, b, h, n = early_sample(code)
+                    r, m = b['matches'][0], n['matches'][0]
+                    if change == 'provider': c['source'] = b['source'] = 'other'
+                    if change == 'competition': c['source_competition_id'] = b['source_competition_id'] = '1'
+                    if change == 'native_competition': m['competition']['id'] = 1
+                    if change == 'native_code': n['competition']['code'] = 'other'
+                    if change == 'filter': n['filters']['season'] = '2025'
+                    if change == 'other_season': c['season_year'] = 2025
+                    if change == 'season_id': m['season']['id'] = 998
+                    if change == 'missing_season': del m['season']
+                    if change == 'native_start': m['season']['startDate'] = '2026-08-01'
+                    if change == 'native_end': m['season']['endDate'] = '2027-05-30'
+                    if change == 'declared_start': b['season_start'] = '2026-08-24'
+                    if change == 'fixture_id': r['fixture_id'] = '123456'
+                    if change == 'other_league_id': r['fixture_id'] = '558629' if code == 'SP1' else '564634'
+                    if change == 'missing_fixture': n['matches'].pop(0)
+                    if change == 'duplicate_fixture': n['matches'].append(m.copy())
+                    if change == 'duplicate_string_id': n['matches'].append({**m, 'id': str(m['id'])})
+                    if change == 'native_id_type': m['id'] = str(m['id'])
+                    if change == 'round': r['matchday'] = 2
+                    if change == 'native_round': m['matchday'] = 2
+                    if change == 'stage': m['stage'] = 'PLAYOFF'
+                    if change == 'kickoff': m['utcDate'] = m['utcDate'].replace('20:00', '21:00')
+                    if change == 'early_day': r['kickoff'] = m['utcDate'] = '2026-08-01T20:00:00Z'
+                    if change == 'late_day': r['kickoff'] = m['utcDate'] = '2027-06-01T20:00:00Z'
+                    if change == 'home_id': m['homeTeam']['id'] += 1
+                    if change == 'home_name': m['homeTeam']['name'] = 'Other'
+                    if change == 'normalized_team': r['home_id'], r['home_name'] = r['away_id'], r['away_name']
+                    if change == 'swapped_teams': m['homeTeam'], m['awayTeam'] = m['awayTeam'], m['homeTeam']
+                    if change == 'status': m['status'] = 'FINISHED'
+                    if change == 'score': m['score']['fullTime']['home'] = 1
+                    if change == 'missing_score': del m['score']
+                    if change == 'empty_matches': n['matches'] = []
+                    e = early_evidence(code, c, b, h, n)
+                    with self.assertRaises(ValueError):
+                        calendar(e, EARLY_NOW)
+
+    def test_early_local_midnight_and_finished_coverage(self):
+        for code, previous_day, current_day in (('SP1', '2026-08-14', '15/08/2026'),
+                                                 ('I1', '2026-08-21', '22/08/2026')):
+            with self.subTest(code=code):
+                c, b, h, n = early_sample(code)
+                b['matches'][0]['kickoff'] = n['matches'][0]['utcDate'] = previous_day+'T22:15:00Z'
+                e = early_evidence(code, c, b, h, n)
+                self.assertEqual(calendar(e, EARLY_NOW)[0]['state'], 'VALID')
+                b['matches'][0]['kickoff'] = n['matches'][0]['utcDate'] = previous_day+'T21:59:00Z'
+                with self.assertRaises(ValueError): calendar(early_evidence(code, c, b, h, n), EARLY_NOW)
+                b['matches'][0]['kickoff'] = n['matches'][0]['utcDate'] = previous_day+'T22:15:00Z'
+                history = f'Div,Date,HomeTeam,AwayTeam,FTHG,FTAG,FTR,HC,AC,HS,HST\n'
+                names = {t['source_team_id']: t['history_name'] for t in c['team_bindings']}
+                for row, native in zip(b['matches'], n['matches']):
+                    row.update(status='FT', goals=[0, 0])
+                    native['status'] = 'FINISHED'; native['score']['fullTime'] = {'home': 0, 'away': 0}
+                    history += f"{code},{current_day},{names[row['home_id']]},{names[row['away_id']]},0,0,D,0,0,2,7\n"
+                at = datetime(2026, 8, 24, 12, tzinfo=timezone.utc)
+                b['retrieved_at'] = at.isoformat()
+                e = early_evidence(code, c, b, history.encode(), n)
+                e = replace(e, selected_day=at.date(), sources=((code+'_2627.csv', history.encode(), fingerprint(history.encode()), at),))
+                result = next(r for r in report({code: e}, as_of=at)['leagues'] if r['competition'] == code)
+                for market in result['markets'].values():
+                    self.assertEqual(market['gates']['calendar']['state'], 'VALID')
+                    self.assertEqual(market['gates']['coverage']['state'], 'VALID')
+                    self.assertEqual(market['gates']['coverage']['prior_matches'], len(n['matches']))
+                n['matches'][0]['score']['fullTime']['home'] = False
+                with self.assertRaises(ValueError): calendar(early_evidence(code, c, b, h, n), at)
+
+    def test_early_pin_json_bounds_and_existing_gates(self):
+        c, b, h, n = early_sample('SP1')
+        for source in ('', 'not json', '{"matches":[],"matches":[]}'):
+            e = early_evidence('SP1', c, b, h, n)
+            b['source_payload'] = source; b['source_sha256'] = fingerprint(source.encode())
+            e = replace(e, calendar=encoded(b), calendar_sha256=fingerprint(encoded(b)))
+            with self.subTest(source=source), self.assertRaises(ValueError): calendar(e, EARLY_NOW)
+        e = early_evidence('SP1', c, b, h, n)
+        b['source_sha256'] = '0'*64
+        e = replace(e, calendar=encoded(b), calendar_sha256=fingerprint(encoded(b)))
+        with self.assertRaises(ValueError): calendar(e, EARLY_NOW)
+        for change in ('incomplete', 'round', 'stale', 'unknown', 'cancelled'):
+            c, b, h, n = early_sample('SP1')
+            if change == 'incomplete': b['matches'].pop()
+            if change == 'round': b['matches'][10]['matchday'] = 3
+            if change == 'stale': b['retrieved_at'] = (EARLY_NOW-timedelta(hours=7)).isoformat()
+            if change == 'cancelled':
+                b['matches'][0].update(status='CANCELLED'); n['matches'][0]['status'] = 'CANCELLED'
+            e = early_evidence('SP1', c, b, h, n)
+            if change == 'unknown': e = replace(e, provenance='UNKNOWN')
+            if change in ('incomplete', 'round'):
+                with self.subTest(change=change), self.assertRaises(ValueError): calendar(e, EARLY_NOW)
+            else:
+                at = datetime(2026, 8, 16, 12, tzinfo=timezone.utc) if change == 'cancelled' else EARLY_NOW
+                if change == 'cancelled': b['retrieved_at'] = at.isoformat(); e = early_evidence('SP1', c, b, h, n)
+                self.assertEqual(calendar(e, at)[0]['state'], {'stale': 'STALE', 'unknown': 'UNKNOWN', 'cancelled': 'BLOCKED'}[change])
+
     def test_both_leagues_complete_zero_values_unqualified(self):
         for code in ('SP1', 'I1'):
             with self.subTest(code=code), patch('socket.socket', side_effect=AssertionError('network')):
