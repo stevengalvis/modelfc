@@ -18,15 +18,18 @@ from zoneinfo import ZoneInfo
 from modelfc import goal_totals, spain_italy_goals as consumer
 from modelfc.acquisition_storage import encoded, fingerprint
 from modelfc.providers.football_data_org_saved import normalize
-from tests.test_football_data_org_saved import inputs as native_inputs, wire
+from tests.test_football_data_org_saved import cancellation_inputs, inputs as native_inputs, wire
 from tests.test_five_league_readiness import e0, e1
 from modelfc.five_league_readiness import report
 
 NOW = datetime(2026, 10, 22, 12, tzinfo=timezone.utc)
 
 
-def sample(code='SP1', now=NOW, count=200):
-    payload, mapping = native_inputs(code)
+def sample(code='SP1', now=NOW, count=200, *, quarantine=False):
+    if quarantine:
+        payload, mapping, _ = cancellation_inputs(code)
+    else:
+        payload, mapping = native_inputs(code)
     year = now.year if now.month >= 7 else now.year - 1
     mapping['season_year'] = year
     payload['filters']['season'] = str(year)
@@ -35,7 +38,8 @@ def sample(code='SP1', now=NOW, count=200):
         row['season']['startDate'] = f'{year}-08-01'
         row['season']['endDate'] = f'{year + 1}-05-31'
         row['utcDate'] = (now + timedelta(days=1)).isoformat()
-    played = payload['matches'][:count]
+    scheduled = [row for row in payload['matches'] if row['status'] != 'CANCELLED']
+    played = scheduled[:count]
     lines = ['Div,Date,HomeTeam,AwayTeam,FTHG,FTAG,FTR']
     for i, row in enumerate(played):
         kickoff = now - timedelta(days=22 - i // 10)
@@ -46,13 +50,14 @@ def sample(code='SP1', now=NOW, count=200):
     payload['resultSet']['played'] = count
     homes = Counter(r['homeTeam']['id'] for r in played)
     aways = Counter(r['awayTeam']['id'] for r in played)
-    target = next((r for r in payload['matches'][count:]
-                   if homes[r['homeTeam']['id']] >= 5 and aways[r['awayTeam']['id']] >= 5), payload['matches'][count])
+    target = next((r for r in scheduled[count:]
+                   if homes[r['homeTeam']['id']] >= 5 and aways[r['awayTeam']['id']] >= 5), scheduled[count])
     target['utcDate'] = (now + timedelta(minutes=30)).isoformat()
     return payload, mapping, ('\n'.join(lines) + '\n').encode(), str(target['id'])
 
 
-def evidence(payload, mapping, history, now=NOW, *, native_at=None, csv_at=None, provenance='SYNTHETIC'):
+def evidence(payload, mapping, history, now=NOW, *, native_at=None, csv_at=None,
+             provenance='SYNTHETIC', quarantine=False):
     native_at = now - timedelta(minutes=10) if native_at is None else native_at
     csv_at = now - timedelta(minutes=5) if csv_at is None else csv_at
     code, year = mapping['competition'], mapping['season_year']
@@ -61,7 +66,8 @@ def evidence(payload, mapping, history, now=NOW, *, native_at=None, csv_at=None,
     day = now.astimezone(ZoneInfo(mapping['timezone'])).date()
     e = normalize(raw, source_sha256=fingerprint(raw), retrieved_at=native_at,
         mapping=contract, mapping_sha256=fingerprint(contract), competition=code,
-        season_year=year, selected_day=day, as_of=now, sources=(source,), provenance=provenance)
+        season_year=year, selected_day=day, as_of=now, sources=(source,), provenance=provenance,
+        quarantine_rayo_athletic=quarantine)
     return e, raw, native_at
 
 
@@ -114,6 +120,39 @@ class ConsumerTests(unittest.TestCase):
         altered = json.loads(e.calendar); altered['matches'][0]['goals'] = [5, 0]
         altered = encoded(altered)
         with self.assertRaises(ValueError): run(replace(e, calendar=altered, calendar_sha256=fingerprint(altered)), raw, at, fixture)
+
+    def test_quarantine_binds_exact_reviewed_evidence(self):
+        payload, mapping, history, fixture = sample(quarantine=True)
+        e, raw, at = evidence(payload, mapping, history, quarantine=True)
+        with self.assertRaisesRegex(ValueError, '^UNFINISHED_SCORE_REJECTED$'):
+            run(e, raw, at, fixture)
+        with self.assertRaisesRegex(ValueError, '^QUARANTINE_OPT_IN_REJECTED$'):
+            run(e, raw, at, fixture, quarantine_rayo_athletic=1)
+        result = run(e, raw, at, fixture, quarantine_rayo_athletic=True)
+        self.assertEqual(result['frozen']['aggregates']['history_matches'], 200)
+        self.assertEqual(result['calendar_sha256'], e.calendar_sha256)
+        changed_raw = raw + b'\n'
+        for source, pin, receipt, error in (
+            (changed_raw, fingerprint(changed_raw), at, 'CALENDAR_BINDING_REJECTED'),
+            (raw, fingerprint(raw), at - timedelta(seconds=1), 'CALENDAR_BINDING_REJECTED'),
+            (raw, '0' * 64, at, 'SOURCE_PIN_REJECTED'),
+        ):
+            with self.subTest(error=error, receipt=receipt), self.assertRaisesRegex(ValueError, error):
+                consumer.prepare(e, fixture, native=source, native_sha256=pin, native_retrieved_at=receipt,
+                                 enabled=True, quarantine_rayo_athletic=True)
+        with self.assertRaisesRegex(ValueError, 'CALENDAR_BINDING_REJECTED'):
+            run(replace(e, calendar_sha256='0' * 64), raw, at, fixture, quarantine_rayo_athletic=True)
+
+    def test_quarantine_keeps_prior_cancellation_unresolved(self):
+        payload, mapping, history, fixture = sample(quarantine=True)
+        row = next(row for row in payload['matches'] if row['id'] == 564698)
+        row['utcDate'] = '2026-10-10T18:00:00Z'
+        e, raw, at = evidence(payload, mapping, history, quarantine=True)
+        gate, _, _ = consumer.calendar(e, NOW)
+        self.assertEqual(gate['reason'], 'CALENDAR_PRIOR_UNRESOLVED')
+        with patch.object(goal_totals, 'freeze', side_effect=AssertionError('unexpected freeze')):
+            with self.assertRaisesRegex(ValueError, '^CALENDAR_NOT_ELIGIBLE$'):
+                run(e, raw, at, fixture, quarantine_rayo_athletic=True)
 
     def test_chronology_receipts_and_freshness(self):
         payload, mapping, history, fixture = sample()
@@ -202,9 +241,9 @@ class ConsumerTests(unittest.TestCase):
                              next(r for r in enabled['leagues'] if r['competition'] == code))
 
     def test_public_command_and_rejection(self):
-        for code in ('SP1', 'I1'):
-            payload, mapping, history, fixture = sample(code)
-            e, raw, at = evidence(payload, mapping, history)
+        for code, quarantine in (('SP1', False), ('I1', False), ('SP1', True)):
+            payload, mapping, history, fixture = sample(code, quarantine=quarantine)
+            e, raw, at = evidence(payload, mapping, history, quarantine=quarantine)
             with TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 paths = [root / 'native.json', root / 'calendar.json', root / 'mapping.json', root / e.sources[0][0]]
@@ -215,6 +254,13 @@ class ConsumerTests(unittest.TestCase):
                 for name, path, pin in zip(('native', 'calendar', 'mapping', 'history'), paths,
                                             (fingerprint(raw), e.calendar_sha256, e.mapping_sha256, fingerprint(history))):
                     args.extend(['--'+name, str(path), '--'+name+'-sha256', pin])
+                if quarantine:
+                    out, err = StringIO(), StringIO()
+                    with redirect_stdout(out), redirect_stderr(err):
+                        self.assertEqual(consumer.main(args), 1)
+                    self.assertEqual(out.getvalue(), '')
+                    self.assertEqual(err.getvalue(), 'GOALS_CONSUMER_REJECTED\n')
+                    args.append('--quarantine-rayo-athletic')
                 before = {p: p.read_bytes() for p in paths}
                 out, err = StringIO(), StringIO()
                 with redirect_stdout(out), redirect_stderr(err), patch('socket.socket', side_effect=AssertionError('network')):
