@@ -178,3 +178,135 @@ class TransportTests(TestCase):
             opener.open.side_effect=URLError('synthetic-key')
             with self.assertRaisesRegex(AcquisitionRejected,'^EPL_PREPARATION_TRANSPORT_REJECTED$'):
                 client.retrieve('FIXTURE_DISCOVERY',date(2026,11,6),guard)
+
+    def test_endpoint_specific_size_bounds_and_http_status_classes(self):
+        from io import BytesIO
+        from unittest.mock import Mock
+        from urllib.error import HTTPError
+        from datetime import date
+        class Response(BytesIO):
+            def __init__(self,data,status=200):super().__init__(data);self.status=status
+        opener=Mock();guard=Mock()
+        with patch.dict('os.environ',{'ODDSPAPI_API_KEY':'synthetic-secret-key'}),patch.object(operator,'build_opener',return_value=opener):
+            client=operator._PreparationClient()
+            # Historical ~10 MiB MARKET_METADATA list passes; >16 MiB rejects.
+            ten_mib=b'['+b' '*9_962_677+b']'
+            self.assertEqual(len(ten_mib),9_962_679)
+            opener.open.side_effect=lambda *a,**k:Response(ten_mib)
+            raw,_,_=client.retrieve('MARKET_METADATA',date(2026,11,6),guard)
+            self.assertEqual(len(raw),9_962_679)
+            opener.open.side_effect=lambda *a,**k:Response(b'['+b' '*operator.MARKET_METADATA_MAX_BYTES+b']')
+            with self.assertRaisesRegex(AcquisitionRejected,'^EPL_PREPARATION_RESPONSE_OVERSIZE$'):
+                client.retrieve('MARKET_METADATA',date(2026,11,6),guard)
+            # FIXTURE_DISCOVERY retains 8 MiB limit.
+            opener.open.side_effect=lambda *a,**k:Response(b'['+b' '*operator.MAX_BYTES+b']')
+            with self.assertRaisesRegex(AcquisitionRejected,'^EPL_PREPARATION_RESPONSE_OVERSIZE$'):
+                client.retrieve('FIXTURE_DISCOVERY',date(2026,11,6),guard)
+            # Empty response rejects distinctly.
+            opener.open.side_effect=lambda *a,**k:Response(b'')
+            with self.assertRaisesRegex(AcquisitionRejected,'^EPL_PREPARATION_RESPONSE_EMPTY$'):
+                client.retrieve('MARKET_METADATA',date(2026,11,6),guard)
+            # HTTP 4xx and 5xx classify without leaking URL or key.
+            for code,expected in ((403,'EPL_PREPARATION_HTTP_4XX'),(502,'EPL_PREPARATION_HTTP_5XX'),(302,'EPL_PREPARATION_HTTP_3XX')):
+                opener.open.side_effect=HTTPError('https://api.oddspapi.io/v4/markets?apiKey=synthetic-secret-key',code,'secret-msg',{},None)
+                with self.assertRaisesRegex(AcquisitionRejected,f'^{expected}$'):
+                    client.retrieve('MARKET_METADATA',date(2026,11,6),guard)
+
+
+class MetadataLimitAndSanitizedFailureTests(TestCase):
+    def setUp(self):
+        self.f=coordinator_fixtures.CoordinatorTests();self.f.setUp();self.addCleanup(self.f.doCleanups)
+        f=self.f
+        self.enterContext(patch.object(operator,'_now',side_effect=lambda:f.instant))
+        self.enterContext(patch('socket.socket',side_effect=AssertionError('network forbidden')))
+        f.auth=dict(version=1,state_dir=str(f.state),private_dir=str(f.private),
+            selected_day=(f.instant.date()+timedelta(days=1)).isoformat(),
+            issued_at=f.instant.isoformat(),expires_at=(f.instant+timedelta(hours=1)).isoformat(),
+            quota_observed_at=f.instant.isoformat(),quota_remaining=100,quota_floor=20,max_requests=2)
+        f.write_auth()
+
+    def test_historical_ten_mib_market_metadata_round_trip_in_unchanged_private_store(self):
+        from io import BytesIO
+        from unittest.mock import Mock
+        class Response(BytesIO):status=200
+        # Reproduce documented 9,962,679-byte all-sports /v4/markets list payload.
+        ten_mib=b'['+b' '*9_962_677+b']'
+        responses=[Response(b'[]'),Response(ten_mib)]
+        opener=Mock(open=Mock(side_effect=responses))
+        with patch.dict('os.environ',{'ODDSPAPI_API_KEY':'synthetic-secret'}),patch.object(operator,'build_opener',return_value=opener):
+            result=operator.prepare(enabled=True,authorization_path=self.f.auth_path)
+        self.assertEqual(result['status'],'RETAINED_UNREVIEWED',result)
+        self.assertEqual((result['provider_requests'],result['reservations_consumed'],self.f.reserved()),(2,2,2))
+        with private_store(self.f.private) as store:
+            receipts=[store.get(row['name']) for row in result['receipts']]
+            self.assertEqual([r['kind'] for r in receipts],['FIXTURE_DISCOVERY','MARKET_METADATA'])
+            self.assertEqual(len(base64.b64decode(receipts[1]['payload_base64'])),9_962_679)
+
+    def test_sanitized_stage_and_failure_codes_preserve_conservative_accounting(self):
+        from io import BytesIO
+        from unittest.mock import Mock
+        from urllib.error import HTTPError
+        class Response(BytesIO):status=200
+        cases=(
+            ('fixture_oversize',[Response(b'['+b' '*operator.MAX_BYTES+b']')],
+             'FIXTURE_DISCOVERY','EPL_PREPARATION_RESPONSE_OVERSIZE',1),
+            ('metadata_oversize',[Response(b'[]'),Response(b'['+b' '*operator.MARKET_METADATA_MAX_BYTES+b']')],
+             'MARKET_METADATA','EPL_PREPARATION_RESPONSE_OVERSIZE',2),
+            ('metadata_http_5xx',[Response(b'[]'),HTTPError('https://api.oddspapi.io/v4/markets?apiKey=secret-token',503,'secret-body',{},None)],
+             'MARKET_METADATA','EPL_PREPARATION_HTTP_5XX',2),
+            ('metadata_non_list',[Response(b'[]'),Response(b'{"error":"secret-detail"}')],
+             'MARKET_METADATA','EPL_PREPARATION_INVALID_JSON_OR_LIST',2),
+            ('metadata_bad_json',[Response(b'[]'),Response(b'not-json-secret')],
+             'MARKET_METADATA','EPL_PREPARATION_INVALID_JSON_OR_LIST',2),
+        )
+        for idx,(label,side_effects,expected_stage,expected_code,expected_requests) in enumerate(cases):
+            with self.subTest(case=label):
+                fx=coordinator_fixtures.CoordinatorTests();fx.setUp();self.addCleanup(fx.doCleanups)
+                fx.auth=dict(version=1,state_dir=str(fx.state),private_dir=str(fx.private),
+                    selected_day=(fx.instant.date()+timedelta(days=1)).isoformat(),
+                    issued_at=fx.instant.isoformat(),expires_at=(fx.instant+timedelta(hours=1)).isoformat(),
+                    quota_observed_at=fx.instant.isoformat(),quota_remaining=100,quota_floor=20,max_requests=2)
+                fx.write_auth()
+                opener=Mock(open=Mock(side_effect=side_effects))
+                with patch.object(operator,'_now',side_effect=lambda:fx.instant), \
+                     patch.dict('os.environ',{'ODDSPAPI_API_KEY':'secret-token'}), \
+                     patch.object(operator,'build_opener',return_value=opener):
+                    res=operator.prepare(enabled=True,authorization_path=fx.auth_path)
+                    self.assertEqual(res['status'],'HOLD')
+                    self.assertEqual(res['reason'],'PREPARATION_INCOMPLETE_OR_REJECTED')
+                    self.assertEqual(res['failure_stage'],expected_stage)
+                    self.assertEqual(res['failure_code'],expected_code)
+                    self.assertEqual((res['provider_requests'],res['reservations_consumed'],fx.reserved()),(expected_requests,2,2))
+                    self.assertNotIn('secret',str(res))
+                    # Same-day claim blocks any retry.
+                    retry=operator.prepare(enabled=True,authorization_path=fx.auth_path)
+                    self.assertEqual((retry['status'],retry['failure_stage'],retry['failure_code']),
+                                     ('HOLD','CLAIM','EPL_PREPARATION_ALREADY_CLAIMED'))
+                    self.assertEqual((retry['provider_requests'],retry['reservations_consumed'],fx.reserved()),(0,0,2))
+
+    def test_retention_readback_and_budget_floor_sanitized_codes(self):
+        from io import BytesIO
+        from unittest.mock import Mock
+        class Response(BytesIO):status=200
+        opener=Mock(open=Mock(side_effect=[Response(b'[]'),Response(b'[]')]))
+        with patch.dict('os.environ',{'ODDSPAPI_API_KEY':'secret-key'}), \
+             patch.object(operator,'build_opener',return_value=opener), \
+             patch('modelfc.acquisition_storage.Store.get',side_effect=[None,None,None,{'tampered':True}]):
+            res=operator.prepare(enabled=True,authorization_path=self.f.auth_path)
+        self.assertEqual((res['status'],res['failure_stage'],res['failure_code']),
+                         ('HOLD','FIXTURE_DISCOVERY','EPL_PREPARATION_RETENTION_REJECTED'))
+        self.assertEqual((res['provider_requests'],res['reservations_consumed'],self.f.reserved()),(1,2,2))
+
+        fx=coordinator_fixtures.CoordinatorTests();fx.setUp();self.addCleanup(fx.doCleanups)
+        fx.auth=dict(version=1,state_dir=str(fx.state),private_dir=str(fx.private),
+            selected_day=(fx.instant.date()+timedelta(days=1)).isoformat(),
+            issued_at=fx.instant.isoformat(),expires_at=(fx.instant+timedelta(hours=1)).isoformat(),
+            quota_observed_at=fx.instant.isoformat(),quota_remaining=100,quota_floor=20,max_requests=2)
+        fx.write_auth()
+        c=json.loads(fx.control_path.read_text());c['period']['reserved']=159
+        fx.control_path.write_text(json.dumps(c))
+        with patch.object(operator,'_now',side_effect=lambda:fx.instant):
+            floor_res=operator.prepare(enabled=True,authorization_path=fx.auth_path)
+        self.assertEqual((floor_res['status'],floor_res['failure_stage'],floor_res['failure_code']),
+                         ('HOLD','SHARED_BUDGET','EPL_SHARED_RESERVE_FLOOR'))
+        self.assertEqual((floor_res['provider_requests'],floor_res['reservations_consumed'],fx.reserved()),(0,0,159))
