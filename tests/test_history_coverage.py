@@ -1,13 +1,14 @@
 from datetime import date, datetime, timezone, timedelta
 import hashlib
 import io
+import json
 from contextlib import redirect_stdout, redirect_stderr
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from modelfc.history_coverage import audit_sources, timestamp, CoverageRejected, main
+from modelfc.history_coverage import audit_sources, timestamp, CoverageRejected, main, validated_sources
 
 NOW=datetime(2026,10,12,12,tzinfo=timezone.utc)
 HEADER='Div,Date,HomeTeam,AwayTeam,FTHG,FTAG,FTR,HC,AC,HS,AS,HST,AST\n'
@@ -84,3 +85,119 @@ class CoverageTests(unittest.TestCase):
             audit_sources('E0',[(name,raw,pin,NOW+timedelta(seconds=1))],before=NOW.date(),observed_at=NOW)
         for invalid in ('0001-01-01T00:00:00+14:00','2026-10-12',None,[],'x'*41):
             with self.assertRaises(CoverageRejected): timestamp(invalid)
+
+
+class ContinentalCoverageTests(unittest.TestCase):
+    def setUp(self):
+        # October 12 in Madrid and Rome; still October 11 in London and UTC.
+        self.observed = datetime(2026, 10, 11, 22, 30, tzinfo=timezone.utc)
+        self.cutoff = date(2026, 10, 12)
+
+    def sources(self, competition):
+        raw = RAW.replace(b'E0,', competition.encode() + b',')
+        name, raw, pin, _ = source(raw, f'{competition}_2627.csv')
+        return name, raw, pin, self.observed - timedelta(minutes=10)
+
+    def audit(self, competition, *sources):
+        return audit_sources(competition, sources, before=self.cutoff, observed_at=self.observed)
+
+    def test_local_day_coverage_and_original_retrieval(self):
+        for competition in ('SP1', 'I1'):
+            with self.subTest(competition=competition):
+                name, raw, _, retrieved = self.sources(competition)
+                raw += f'{competition},12/10/2026,Home,Other,0,0,D,,,,,,\n'.encode()
+                pin = hashlib.sha256(raw).hexdigest()
+                report = self.audit(competition, (name, raw, pin, retrieved))
+                self.assertEqual(report['eligible_fixtures'], 2)
+                self.assertEqual(report['excluded_at_or_after_cutoff'], 1)
+                self.assertEqual(report['days_since_latest_match'], 1)
+                self.assertEqual(report['calendar_completeness'], 'NOT_ASSESSED')
+                self.assertEqual(report['seasons'][0]['season'], '2026/2027')
+                receipt = report['sources'][0]
+                self.assertEqual(receipt['sha256'], pin)
+                self.assertEqual(receipt['retrieved_at_utc'], retrieved.isoformat())
+                self.assertEqual(receipt['age_seconds_at_observation'], 600)
+                with self.assertRaisesRegex(CoverageRejected, 'SOURCE_CHRONOLOGY_REJECTED'):
+                    self.audit(competition, (name, raw, pin, retrieved - timedelta(hours=1)))
+        with self.assertRaisesRegex(CoverageRejected, 'COVERAGE_SCOPE_REJECTED'):
+            self.audit('E0', source())
+
+    def test_identity_season_and_pins_fail_closed(self):
+        name, raw, pin, retrieved = self.sources('SP1')
+        cases = (
+            ('COVERAGE_SOURCE_REJECTED', ('I1_2627.csv', raw, pin, retrieved)),
+            ('COVERAGE_SOURCE_REJECTED', (name, raw, None, retrieved)),
+            ('COVERAGE_SOURCE_REJECTED', (name, raw, 'invalid', retrieved)),
+            ('COVERAGE_SOURCE_REJECTED', (name, raw, '0' * 64, retrieved)),
+            ('SOURCE_SEASON_REJECTED', ('SP1_2628.csv', raw, pin, retrieved)),
+            ('SOURCE_SEASON_REJECTED', ('SP1_2526.csv', raw, pin, retrieved)),
+        )
+        for diagnostic, supplied in cases:
+            with self.subTest(diagnostic=diagnostic, supplied=supplied[0]):
+                with self.assertRaisesRegex(CoverageRejected, diagnostic):
+                    self.audit('SP1', supplied)
+        for division in (b'I1,', b',', b' SP1,'):
+            wrong_div = raw.replace(b'SP1,', division, 1)
+            with self.subTest(division=division):
+                with self.assertRaisesRegex(CoverageRejected, 'SOURCE_DIV_REJECTED'):
+                    self.audit('SP1', (name, wrong_div, hashlib.sha256(wrong_div).hexdigest(), retrieved))
+        missing_div = b'\n'.join(line.split(b',', 1)[1] for line in raw.splitlines())
+        with self.assertRaisesRegex(CoverageRejected, 'SOURCE_DIV_REJECTED'):
+            self.audit('SP1', (name, missing_div, hashlib.sha256(missing_div).hexdigest(), retrieved))
+
+    def test_future_and_unknown_provenance(self):
+        name, raw, pin, _ = self.sources('I1')
+        with self.assertRaisesRegex(CoverageRejected, 'SOURCE_FUTURE_RETRIEVAL'):
+            self.audit('I1', (name, raw, pin, self.observed + timedelta(seconds=1)))
+        with self.assertRaises(CoverageRejected):
+            self.audit('I1', (name, raw, pin, None))
+        _, receipts = validated_sources(
+            'I1', [(name, raw, pin, None)], before=self.cutoff, observed_at=self.observed,
+            allow_unknown=True,
+        )
+        self.assertIsNone(receipts[0]['retrieved_at_utc'])
+        self.assertIsNone(receipts[0]['age_seconds_at_observation'])
+        future = raw.replace(b'11/10/2026', b'13/10/2026')
+        for retrieved in (None, self.observed):
+            with self.subTest(retrieved=retrieved):
+                with self.assertRaisesRegex(CoverageRejected, 'SOURCE_CHRONOLOGY_REJECTED'):
+                    validated_sources(
+                        'I1', [(name, future, hashlib.sha256(future).hexdigest(), retrieved)],
+                        before=self.cutoff, observed_at=self.observed, allow_unknown=True,
+                    )
+
+    def test_scoped_statistics_distinguish_missing_from_unvalidated(self):
+        name, raw, _, retrieved = self.sources('I1')
+        raw = raw.replace(b'10,8,4,3', b'invalid,8,4,3')
+        supplied = (name, raw, hashlib.sha256(raw).hexdigest(), retrieved)
+        with self.assertRaisesRegex(CoverageRejected, 'HISTORY_VALIDATION_REJECTED'):
+            self.audit('I1', supplied)
+        records, receipts = validated_sources(
+            'I1', [supplied], before=self.cutoff, observed_at=self.observed,
+            validation_scope='GOALS_CORNERS',
+        )
+        self.assertEqual(receipts[0]['validation_scope'], 'GOALS_CORNERS')
+        self.assertEqual(receipts[0]['unvalidated_statistics'], ['shots', 'shots_on_target', 'xg'])
+        self.assertEqual(receipts[0]['columns']['shots'], {'home': True, 'away': True})
+        home, = [r for r in records if r.team == 'Home' and r.match_date == date(2026, 10, 10)]
+        self.assertEqual(home.corners_for, 0)
+        self.assertIsNone(home.corners_against)
+        self.assertIsNone(home.shots_for)
+        self.assertEqual(home.unvalidated_statistics, ('shots', 'shots_on_target', 'xg'))
+
+    def test_operator_cli_accepts_both_leagues(self):
+        for competition in ('SP1', 'I1'):
+            with self.subTest(competition=competition), tempfile.TemporaryDirectory() as directory:
+                name, raw, pin, retrieved = self.sources(competition)
+                path = Path(directory) / name
+                path.write_bytes(raw)
+                args = ['coverage', '--competition', competition, '--before', self.cutoff.isoformat(),
+                        '--source', str(path), pin, retrieved.isoformat()]
+                with patch('sys.argv', args), patch('modelfc.history_coverage.datetime') as clock:
+                    clock.now.return_value = self.observed
+                    clock.fromisoformat.side_effect = datetime.fromisoformat
+                    with redirect_stdout(io.StringIO()) as out:
+                        main()
+                report = json.loads(out.getvalue())
+                self.assertEqual(report['competition'], competition)
+                self.assertEqual(report['eligible_fixtures'], 2)

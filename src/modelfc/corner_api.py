@@ -699,6 +699,7 @@ def create_app(
             item.strip() for item in os.environ.get("MODELFC_CORS_ORIGINS", "").split(",")
             if item.strip()
         ]
+    fixture_projection = os.environ.get("MODELFC_FIXTURE_PROJECTION")
     app = FastAPI(title="Model FC API", version="1.0.0")
     if cors_origins:
         app.add_middleware(
@@ -736,6 +737,17 @@ def create_app(
             return response
         except (ValueError, LedgerError) as error:
             return _domain_error(error)
+
+    @app.get("/api/v1/fixture-readiness")
+    def get_fixture_readiness(request: Request) -> JSONResponse:
+        from modelfc.fixture_readiness import public_status
+
+        headers = {"Cache-Control": "no-store"}
+        if request.scope["query_string"]:
+            error = _error("INVALID_REQUEST", "Fixture readiness does not accept query parameters.", 422)
+            error.headers.update(headers)
+            return error
+        return JSONResponse(public_status(fixture_projection), headers=headers)
 
     @app.get("/api/v1/capabilities", response_model=CapabilitiesResponse)
     def get_capabilities() -> dict[str, Any]:
@@ -925,6 +937,8 @@ def create_app(
     async def team_error_cache(request: Request, call_next):
         response = await call_next(request)
         path = request.url.path
+        if path == "/api/v1/fixture-readiness":
+            response.headers["Cache-Control"] = "no-store"
         if response.status_code >= 400 and (path in ("/api/v1/teams", "/api/v1/team-insights", "/api/v1/prospective/performance")
                                            or path.startswith("/api/v1/teams/")):
             response.headers["Cache-Control"] = "no-store"

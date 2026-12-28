@@ -1,4 +1,4 @@
-"""Pinned, offline E1/E0 CSV coverage audit. No fetch, refresh, model or publication."""
+"""Pinned, offline Football-Data CSV coverage audit."""
 import argparse
 import csv
 from collections import defaultdict
@@ -18,6 +18,8 @@ from modelfc.providers.football_data import load_team_match_stats_history, unval
 
 MAX_SOURCES = 32
 MAX_SOURCE_BYTES = 2_000_000
+TIMEZONES = {'E1': 'Europe/London', 'E0': 'Europe/London',
+             'SP1': 'Europe/Madrid', 'I1': 'Europe/Rome'}
 FIELDS = {'goals': ('FTHG', 'FTAG'), 'corners': ('HC', 'AC'),
           'shots': ('HS', 'AS'), 'shots_on_target': ('HST', 'AST')}
 
@@ -47,8 +49,13 @@ def validated_sources(competition, sources, *, before, observed_at, allow_unknow
     """
     unvalidated = unvalidated_statistics(validation_scope)
     observed = utc(observed_at)
-    if competition not in {'E1', 'E0'} or type(before) is not date or before > observed.astimezone(ZoneInfo('Europe/London')).date():
+    if competition not in TIMEZONES or type(before) is not date:
         raise CoverageRejected('COVERAGE_SCOPE_REJECTED')
+    local_zone = ZoneInfo(TIMEZONES[competition])
+    observed_day = observed.astimezone(local_zone).date()
+    if before > observed_day:
+        raise CoverageRejected('COVERAGE_SCOPE_REJECTED')
+    strict_identity = competition in {'SP1', 'I1'}
     if not isinstance(sources, (tuple, list)) or not 1 <= len(sources) <= MAX_SOURCES:
         raise CoverageRejected('COVERAGE_SOURCE_LIMIT')
     names, provenance = set(), []
@@ -65,7 +72,12 @@ def validated_sources(competition, sources, *, before, observed_at, allow_unknow
                 if retrieved is not None and retrieved > observed:
                     raise CoverageRejected('SOURCE_FUTURE_RETRIEVAL')
                 names.add(name)
-                columns = next(csv.reader(io.StringIO(raw.decode('utf-8-sig'))), [])
+                reader = csv.DictReader(io.StringIO(raw.decode('utf-8-sig'), newline=''))
+                columns = reader.fieldnames or []
+                if strict_identity and (
+                    'Div' not in columns or any(row.get('Div') != competition for row in reader)
+                ):
+                    raise CoverageRejected('SOURCE_DIV_REJECTED')
                 provenance.append({'filename': name, 'sha256': pin,
                     'retrieved_at_utc': retrieved.isoformat() if retrieved else None,
                     'age_seconds_at_observation': (observed-retrieved).total_seconds() if retrieved else None,
@@ -76,13 +88,13 @@ def validated_sources(competition, sources, *, before, observed_at, allow_unknow
                                           unvalidated_statistics=list(unvalidated))
                 path = Path(directory)/name
                 path.write_bytes(raw)
-                if enforce_seasons:
-                    year = 2000 + int(name[3:5])
+                if enforce_seasons or strict_identity:
+                    year = 2000 + int(name.split('_')[1][:2])
                     expected = f"{year}/{year+1}"
                     file_records = load_team_match_stats_history([path], competition=competition, validation_scope=validation_scope)
-                    if retrieved is not None and any(
-                        r.match_date > retrieved.astimezone(ZoneInfo('Europe/London')).date()
-                        for r in file_records
+                    latest_possible = retrieved.astimezone(local_zone).date() if retrieved else observed_day
+                    if (retrieved is not None or strict_identity) and any(
+                        r.match_date > latest_possible for r in file_records
                     ):
                         raise CoverageRejected('SOURCE_CHRONOLOGY_REJECTED')
                     if name != f"{competition}_{year%100:02d}{(year+1)%100:02d}.csv" or any(
@@ -99,7 +111,7 @@ def validated_sources(competition, sources, *, before, observed_at, allow_unknow
 
 
 def audit_sources(competition, sources, *, before, observed_at):
-    """Report observed coverage without changing the original PR134 contract."""
+    """Report fully validated rows strictly before the competition-local cutoff."""
     observed = utc(observed_at)
     records, provenance = validated_sources(competition, sources, before=before, observed_at=observed)
     eligible = [r for r in records if r.match_date < before]
@@ -127,18 +139,19 @@ def audit_sources(competition, sources, *, before, observed_at):
                            for field in FIELDS}})
         seasons.append({'season': season, 'fixtures': len(cohort), 'fields': coverage, 'teams': teams})
     latest = max((r.match_date for r in fixtures), default=None)
+    observed_day = observed.astimezone(ZoneInfo(TIMEZONES[competition])).date()
     return {'version': 1, 'competition': competition, 'observed_at_utc': observed.isoformat(),
             'before_date_exclusive': before.isoformat(), 'scope': 'OBSERVED_ROWS_ONLY',
             'calendar_completeness': 'NOT_ASSESSED', 'provider_requests': 0,
             'eligible_fixtures': len(fixtures), 'excluded_at_or_after_cutoff': (len(records)-len(eligible))//2,
             'latest_eligible_match_date': latest.isoformat() if latest else None,
-            'days_since_latest_match': (observed.astimezone(ZoneInfo('Europe/London')).date()-latest).days if latest else None,
+            'days_since_latest_match': (observed_day-latest).days if latest else None,
             'sources': sorted(provenance, key=lambda row: row['filename']), 'seasons': seasons}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--competition', choices=('E1', 'E0'), required=True)
+    parser.add_argument('--competition', choices=TIMEZONES, required=True)
     parser.add_argument('--before', type=date.fromisoformat, required=True)
     parser.add_argument('--source', action='append', nargs=3, required=True,
                         metavar=('CSV', 'SHA256', 'RETRIEVED_AT'))
