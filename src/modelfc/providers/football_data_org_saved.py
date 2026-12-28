@@ -30,12 +30,16 @@ def _competition(value, code, identity, *, root=False):
             'SOURCE_COMPETITION_REJECTED')
 
 
-def _goals(score, status):
+def _goals(score, status, *, quarantine=False):
     full_time = [score['fullTime'][side] for side in ('home', 'away')]
     half_time = score.get('halfTime', {'home': None, 'away': None})
     half_time = [half_time[side] for side in ('home', 'away')]
     winner, duration = score.get('winner'), score.get('duration')
     if status != 'FT':
+        if (quarantine and duration == 'REGULAR' and winner == 'DRAW' and 'halfTime' in score
+                and all(type(n) is int and n == 0 for n in full_time)
+                and (half_time == [None, None] or all(type(n) is int and n == 0 for n in half_time))):
+            return None
         require(full_time == half_time == [None, None] and winner is None
                 and duration in (None, 'REGULAR'), 'UNFINISHED_SCORE_REJECTED')
         return None
@@ -50,7 +54,7 @@ def _goals(score, status):
     return full_time
 
 
-def _project(value, native_code, native_id, season_id, year):
+def _project(value, native_code, native_id, season_id, year, *, quarantine_rayo_athletic):
     filters = value['filters']
     require(isinstance(filters, dict) and set(filters) <= {'season', 'permission'}
             and type(filters.get('season')) in (int, str) and str(filters['season']) == str(year)
@@ -79,12 +83,19 @@ def _project(value, native_code, native_id, season_id, year):
         # The native utcDate is an explicit UTC instant. Calendar validates its local day.
         require(isinstance(kickoff, str) and kickoff.endswith(('Z', '+00:00')), 'KICKOFF_REJECTED')
         row = {'fixture_id': str(match['id']), 'kickoff': kickoff, 'matchday': match['matchday'],
-               'status': STATUSES[status], 'goals': _goals(match['score'], STATUSES[status])}
+               'status': STATUSES[status]}
         for side in ('home', 'away'):
             team = match[side + 'Team']
             require(_id(team['id']), 'TEAM_IDENTITY_REJECTED')
             row[side + '_id'] = str(team['id'])
             row[side + '_name'] = team['name']
+        # calendar() binds the exact native season and ordered team IDs to the
+        # pinned reviewed mapping before any Evidence can be returned.
+        quarantine = (quarantine_rayo_athletic and match['id'] == 564698
+                      and type(row['matchday']) is int and row['matchday'] == 8
+                      and status == 'CANCELLED'
+                      and (row['home_name'], row['away_name']) == ('Rayo Vallecano', 'Athletic Club'))
+        row['goals'] = _goals(match['score'], row['status'], quarantine=quarantine)
         rows.append(row)
 
     require(type(result['played']) is int and result['played'] == sum(r['status'] == 'FT' for r in rows),
@@ -93,7 +104,8 @@ def _project(value, native_code, native_id, season_id, year):
 
 
 def normalize(raw, *, source_sha256, retrieved_at, mapping, mapping_sha256, competition,
-              season_year, selected_day, as_of, sources=(), provenance='UNKNOWN'):
+              season_year, selected_day, as_of, sources=(), provenance='UNKNOWN',
+              quarantine_rayo_athletic=False):
     """Build Evidence from original response bytes and independently reviewed mapping bytes.
 
     Supply the original aware receipt time explicitly, or None when unknown.
@@ -105,6 +117,7 @@ def normalize(raw, *, source_sha256, retrieved_at, mapping, mapping_sha256, comp
                 and date(season_year, 7, 1) <= selected_day < date(season_year + 1, 7, 1), 'SEASON_REJECTED')
         require(isinstance(sources, tuple) and isinstance(provenance, str)
                 and provenance in ('UNKNOWN', 'SUPPLIED', 'SYNTHETIC'), 'EVIDENCE_SCOPE_REJECTED')
+        require(type(quarantine_rayo_athletic) is bool, 'QUARANTINE_OPT_IN_REJECTED')
         observed = utc(as_of)
         receipt = utc(retrieved_at) if retrieved_at is not None else None
         require(receipt is None or receipt <= observed, 'CALENDAR_FUTURE')
@@ -119,7 +132,10 @@ def normalize(raw, *, source_sha256, retrieved_at, mapping, mapping_sha256, comp
                 and contract['source_competition_id'] == str(native_id), 'MAPPING_SOURCE_REJECTED')
         source_text = raw.decode('utf-8')
         season_id = contract['source_season_id']
-        (first, last), rows = _project(_json(source_text), native_code, native_id, season_id, season_year)
+        (first, last), rows = _project(
+            _json(source_text), native_code, native_id, season_id, season_year,
+            quarantine_rayo_athletic=quarantine_rayo_athletic and competition == 'SP1' and season_year == 2026,
+        )
         bundle = encoded({
             'version': 1, 'competition': competition, 'source': 'football-data.org',
             'source_competition_id': str(native_id), 'source_season_id': season_id,
@@ -162,6 +178,8 @@ def main(argv=None):
     parser.add_argument('--as-of', required=True)
     parser.add_argument('--retrieved-at', required=True, help='Original aware receipt or unknown')
     parser.add_argument('--provenance', required=True, choices=('UNKNOWN', 'SUPPLIED', 'SYNTHETIC'))
+    parser.add_argument('--quarantine-rayo-athletic', action='store_true',
+                        help='Allow the reviewed SP1 2026 fixture 564698 cancellation placeholder')
     args = parser.parse_args(argv)
     try:
         observed = _time(args.as_of)
@@ -172,6 +190,7 @@ def main(argv=None):
             mapping=_read_saved(args.mapping, 20_000), mapping_sha256=args.mapping_sha256,
             competition=args.competition, season_year=args.season_year,
             selected_day=args.selected_day, as_of=observed, provenance=args.provenance,
+            quarantine_rayo_athletic=args.quarantine_rayo_athletic,
         )
         result = report({evidence.competition: evidence}, as_of=observed, spain_italy=True)
     except CalendarRejected as error:
