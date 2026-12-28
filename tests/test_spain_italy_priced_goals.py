@@ -1,19 +1,24 @@
 """Synthetic saved-evidence tests for the SP1/I1 offline price wrapper."""
+from contextlib import redirect_stdout, redirect_stderr
 from copy import deepcopy
 from dataclasses import replace
 from datetime import timedelta
+from io import StringIO
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
 from modelfc import goal_totals as totals
 from modelfc import spain_italy_priced_goals as priced
-from modelfc.acquisition_storage import fingerprint
+from modelfc.acquisition_storage import encoded, fingerprint
 from modelfc.btts_model import btts_probabilities
 from modelfc.five_league_readiness import SavedQuotes
 from tests.oddspapi_inventory_fixtures import NOW, metadata, market
 from tests.test_goal_totals import history
 from tests.test_oddspapi_saved_response import saved_fixture
+from tests import test_spain_italy_goals as unpriced
 
 
 def evidence(competition='SP1'):
@@ -148,6 +153,72 @@ class PricedGoalsTests(unittest.TestCase):
             rows[0]['bookmakerOdds']['fanduel']['markets']['104'] = market(104)
         for change in (duplicate_btts, lambda r, d: r.append(deepcopy(r[0]))):
             with self.assertRaises(ValueError): run(f, mutate(s, change), b)
+
+
+    def test_operator_command_consumes_retained_unpriced_report(self):
+        for code, tournament in (('SP1', 8), ('I1', 23)):
+            with self.subTest(code=code), TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                native, mapping, history_raw, fixture_id = unpriced.sample(code)
+                ev, raw, at = unpriced.evidence(native, mapping, history_raw)
+                with patch.object(unpriced.consumer, '_now', return_value=unpriced.NOW):
+                    report = unpriced.run(ev, raw, at, fixture_id)
+                report_raw = encoded(report)
+                f = report['frozen']['fixture']
+                retrieved = unpriced.NOW + timedelta(minutes=1)
+                row = saved_fixture(tournament, 'odds-456')
+                row.update(participant1Name=f['home'], participant2Name=f['away'],
+                           startTime=f['kickoff'])
+                row['bookmakerOdds']['fanduel']['markets'] = {'5': market(5), '6': market(6)}
+                for m in row['bookmakerOdds']['fanduel']['markets'].values():
+                    for i, outcome in enumerate(m['outcomes'].values()):
+                        outcome['players']['0'].update(priceAmerican='-111' if i == 0 else '+100',
+                                                        changedAt=retrieved.isoformat())
+                binding = encoded({'forecast_id': report['forecast_id'], 'competition': code,
+                                   'quote_fixture_id': 'odds-456', 'home': f['home'], 'away': f['away'],
+                                   'kickoff': f['kickoff'], 'bookmaker': 'fanduel'})
+                args = ['--enabled', '--retrieved-at', retrieved.isoformat(), '--line', '2.5']
+                data = {'forecast': report_raw, 'payload': encoded([row]),
+                        'metadata': encoded(metadata()), 'binding': binding}
+                for name, content in data.items():
+                    path = root / (name + '.json')
+                    path.write_bytes(content)
+                    args.extend(['--' + name, str(path), '--' + name + '-sha256', fingerprint(content)])
+                before = {p: p.read_bytes() for p in root.iterdir()}
+                out, err = StringIO(), StringIO()
+                with patch.object(priced, '_now', return_value=retrieved), \
+                     patch.object(totals, 'freeze', side_effect=AssertionError('refit')), \
+                     patch('socket.socket', side_effect=AssertionError('network')), \
+                     redirect_stdout(out), redirect_stderr(err):
+                    self.assertEqual(priced.main(args), 0, err.getvalue())
+                value = json.loads(out.getvalue())
+                self.assertEqual(value['forecast_id'], report['forecast_id'])
+                self.assertEqual(value['forecast_report_sha256'], fingerprint(report_raw))
+                self.assertEqual(value['btts']['probabilities'], report['btts'])
+                self.assertFalse(value['live'])
+                self.assertEqual(err.getvalue(), '')
+                self.assertEqual({p: p.read_bytes() for p in root.iterdir()}, before)
+
+                # An incorrect pin, stale receipt, or non-frozen line fails closed.
+                for option, replacement in (('--forecast-sha256', '0'*64),
+                                            ('--retrieved-at', unpriced.NOW.isoformat()),
+                                            ('--line', '4.5')):
+                    bad = args.copy()
+                    bad[bad.index(option)+1] = replacement
+                    out, err = StringIO(), StringIO()
+                    with patch.object(priced, '_now', return_value=retrieved), \
+                         redirect_stdout(out), redirect_stderr(err):
+                        self.assertEqual(priced.main(bad), 1)
+                    self.assertEqual(out.getvalue(), '')
+                    self.assertEqual(err.getvalue().strip(), 'PRICED_GOALS_CONSUMER_REJECTED')
+
+                for changed in (dict(report, forecast_id='0'*64),
+                                dict(report, live=True),
+                                dict(report, btts={'yes': 0.0, 'no': 1.0}),
+                                dict(report, frozen=dict(report['frozen'], implementation_sha256='0'*64))):
+                    tampered = encoded(changed)
+                    with self.assertRaises(ValueError):
+                        priced._load_frozen_report(tampered, fingerprint(tampered), 2.5)
 
 
 if __name__ == '__main__':

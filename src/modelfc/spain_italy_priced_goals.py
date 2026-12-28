@@ -1,7 +1,11 @@
 """Offline, pinned SP1/I1 saved-price research; no acquisition or refitting."""
+import argparse
 from dataclasses import asdict
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import math
+from pathlib import Path
+import sys
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from modelfc import goal_totals
 from modelfc.acquisition_planner import utc
@@ -10,7 +14,9 @@ from modelfc.btts_market_data import DECIMAL_AMERICAN_ODDS_TOLERANCE, timestamp
 from modelfc.btts_model import btts_probabilities
 from modelfc.corner_markets import american_odds_terms
 from modelfc.five_league_readiness import SavedQuotes
-from modelfc.providers.oddspapi_saved_response import _json
+from modelfc.oddspapi_market_inventory import MAX_METADATA_BYTES
+from modelfc.providers.football_data_org_saved import _read_saved
+from modelfc.providers.oddspapi_saved_response import MAX_RESPONSE_BYTES, _json
 from modelfc.shared_odds import snapshot_from_bytes
 
 
@@ -106,3 +112,86 @@ def consume(frozen, saved, *, binding_raw, binding_sha256, line, as_of):
                                   'quotes': [asdict(q) for q in sorted(total_quotes, key=lambda q: q.outcome)]},
         'btts': {'probabilities': {'yes': yes, 'no': no},
                  'quotes': [asdict(q) for q in sorted(btts, key=lambda q: q.outcome)]}})
+
+
+def _load_frozen_report(raw, pin, line):
+    """Re-read a separately retained, independently pinned unpriced report."""
+    goal_totals.digest(pin)
+    _require(fingerprint(raw) == pin, 'FORECAST_REPORT_PIN_REJECTED')
+    report = _json(raw)
+    _require(type(report) is dict and report.get('state') == 'RESEARCH_ONLY'
+             and report.get('market_qualification') == 'UNQUALIFIED'
+             and report.get('validated') is False and report.get('live') is False
+             and report.get('provenance_authenticated') is False
+             and type(report.get('provider_requests')) is int
+             and report['provider_requests'] == 0, 'FORECAST_REPORT_REJECTED')
+    row = report['frozen']
+    values = dict(row)
+    fixture = dict(values['fixture'])
+    fixture['kickoff'] = timestamp(fixture['kickoff'])
+    values['fixture'] = goal_totals.GoalFixture(**fixture)
+    values['frozen_at'] = timestamp(values['frozen_at'])
+    values['cutoff'] = date.fromisoformat(values['cutoff'])
+    values['aggregates'] = goal_totals.GoalAggregates(**values['aggregates'])
+    _require(type(values['sources']) is list, 'FORECAST_SOURCES_REJECTED')
+    values['sources'] = tuple(values['sources'])
+    frozen = goal_totals.FrozenGoals(**values)
+    f = frozen.fixture
+    _require(encoded(row) == encoded(goal_totals._wire(asdict(frozen)))
+             and report['forecast_id'] == frozen.record_id
+             and frozen.implementation_sha256 == goal_totals.implementation_hash()
+             and frozen.origin == 'PRIOR_GOAL_OBSERVATIONS'
+             and f.provider == 'football-data.org'
+             and (f.competition, f.timezone) in {('SP1', 'Europe/Madrid'), ('I1', 'Europe/Rome')}
+             and frozen.cutoff == frozen.frozen_at.astimezone(ZoneInfo(f.timezone)).date()
+             == f.kickoff.astimezone(ZoneInfo(f.timezone)).date(), 'FORECAST_RECORD_REJECTED')
+    # The receipt and source pins are reviewed structural evidence, not proof
+    # of source authenticity. Do not rebuild, refit, or backdate the forecast.
+    for key in ('calendar_sha256', 'mapping_sha256', 'native_sha256',
+                'consumer_implementation_sha256'):
+        goal_totals.digest(report[key])
+    history = report['history_sources']
+    _require(type(history) is list and len(history) == 1, 'FORECAST_HISTORY_REJECTED')
+    year = frozen.cutoff.year if frozen.cutoff.month >= 7 else frozen.cutoff.year - 1
+    _require(history[0]['filename'] == f'{f.competition}_{year % 100:02d}{(year + 1) % 100:02d}.csv'
+             and set(frozen.sources) == {history[0]['sha256'], report['native_sha256'], report['mapping_sha256']}
+             and timestamp(report['native_retrieved_at']) <= frozen.frozen_at
+             and timestamp(history[0]['retrieved_at']) <= frozen.frozen_at, 'FORECAST_HISTORY_REJECTED')
+    line = goal_totals.line_value(line)
+    over, under = goal_totals.probabilities(frozen.home_rate, frozen.away_rate, line)
+    yes, no = btts_probabilities(frozen.home_rate, frozen.away_rate)
+    matches = [m for m in report['full_time_match_totals'] if m['line'] == line]
+    _require(len(matches) == 1 and matches[0] == {'line': line, 'over': over, 'under': under}
+             and report['btts'] == {'yes': yes, 'no': no}, 'FORECAST_MARKET_CONFLICT')
+    return frozen
+
+
+def main(argv=None):
+    """Operator entry point: retained forecast first, then independently saved odds."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--enabled', action='store_true', required=True)
+    for name in ('forecast', 'payload', 'metadata', 'binding'):
+        parser.add_argument('--' + name, type=Path, required=True)
+        parser.add_argument('--' + name + '-sha256', required=True)
+    parser.add_argument('--retrieved-at', required=True)
+    parser.add_argument('--line', type=float, required=True)
+    args = parser.parse_args(argv)
+    try:
+        frozen = _load_frozen_report(_read_saved(args.forecast, 64 * 1024),
+                                     args.forecast_sha256, args.line)
+        saved = SavedQuotes(_read_saved(args.payload, MAX_RESPONSE_BYTES), args.payload_sha256,
+                            _read_saved(args.metadata, MAX_METADATA_BYTES), args.metadata_sha256,
+                            timestamp(args.retrieved_at))
+        result = _json(consume(frozen, saved, binding_raw=_read_saved(args.binding, 4096),
+                               binding_sha256=args.binding_sha256, line=args.line, as_of=_now()))
+        result['forecast_report_sha256'] = args.forecast_sha256
+        print(encoded(result).decode())
+        return 0
+    except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError,
+            OSError, UnicodeError, ZoneInfoNotFoundError, RecursionError):
+        print('PRICED_GOALS_CONSUMER_REJECTED', file=sys.stderr)
+        return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
