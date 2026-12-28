@@ -1,10 +1,14 @@
 """Convert pinned football-data.org v4 season responses to offline SP1/I1 Evidence."""
+import argparse
 from datetime import date
+from pathlib import Path
+import sys
 
 from modelfc.acquisition_planner import LEAGUES, utc
 from modelfc.acquisition_storage import encoded, fingerprint
-from modelfc.five_league_readiness import Evidence, _pin
+from modelfc.five_league_readiness import Evidence, _pin, report
 from modelfc.history_completeness import MAX_CALENDAR_BYTES
+from modelfc.pl_calendar import _time
 from modelfc.providers.oddspapi_saved_response import _json
 from modelfc.spain_italy_readiness import CalendarRejected, calendar, require
 
@@ -134,3 +138,53 @@ def normalize(raw, *, source_sha256, retrieved_at, mapping, mapping_sha256, comp
         raise
     except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
         raise CalendarRejected('FOOTBALL_DATA_ORG_SAVED_REJECTED') from None
+
+
+def _read_saved(path, limit):
+    """Read only explicitly selected local files, with the existing byte caps."""
+    require(path.is_file(), 'SAVED_FILE_REJECTED')
+    with path.open('rb') as stream:
+        raw = stream.read(limit + 1)
+    require(0 < len(raw) <= limit, 'SAVED_FILE_SIZE_REJECTED')
+    return raw
+
+
+def main(argv=None):
+    """Offline calendar-only readiness report; no acquisition or persistence."""
+    parser = argparse.ArgumentParser(description=main.__doc__)
+    parser.add_argument('--source', required=True, type=Path)
+    parser.add_argument('--source-sha256', required=True)
+    parser.add_argument('--mapping', required=True, type=Path)
+    parser.add_argument('--mapping-sha256', required=True)
+    parser.add_argument('--competition', required=True, choices=sorted(COMPETITIONS))
+    parser.add_argument('--season-year', required=True, type=int)
+    parser.add_argument('--selected-day', required=True, type=date.fromisoformat)
+    parser.add_argument('--as-of', required=True)
+    parser.add_argument('--retrieved-at', required=True, help='Original aware receipt or unknown')
+    parser.add_argument('--provenance', required=True, choices=('UNKNOWN', 'SUPPLIED', 'SYNTHETIC'))
+    args = parser.parse_args(argv)
+    try:
+        observed = _time(args.as_of)
+        receipt = None if args.retrieved_at == 'unknown' else _time(args.retrieved_at)
+        evidence = normalize(
+            _read_saved(args.source, MAX_CALENDAR_BYTES),
+            source_sha256=args.source_sha256, retrieved_at=receipt,
+            mapping=_read_saved(args.mapping, 20_000), mapping_sha256=args.mapping_sha256,
+            competition=args.competition, season_year=args.season_year,
+            selected_day=args.selected_day, as_of=observed, provenance=args.provenance,
+        )
+        result = report({evidence.competition: evidence}, as_of=observed, spain_italy=True)
+    except CalendarRejected as error:
+        print(encoded({'status': 'REJECTED', 'provider_requests': 0,
+                       'reason': str(error)}).decode('utf-8'), file=sys.stderr)
+        return 1
+    except (OSError, ValueError, TypeError, OverflowError):
+        print('{"provider_requests":0,"reason":"SAVED_READINESS_REJECTED","status":"REJECTED"}',
+              file=sys.stderr)
+        return 1
+    print(encoded(result).decode('utf-8'))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

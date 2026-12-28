@@ -57,6 +57,30 @@ statuses. These nonfinal states require null goals and winner. An ordinary
 CANCELLED row produces null normalized goals and can block readiness as an
 unresolved fixture. Active, awarded and unsupported statuses fail closed.
 
+## Offline operator command
+
+From the repository root, run the registered local-file command once per
+league, supplying your independently recorded pins and original receipt time:
+
+```bash
+PYTHONPATH=src python3 -B -m modelfc.providers.football_data_org_saved \
+  --competition SP1 --season-year 2026 --selected-day "$LOCAL_DAY" \
+  --source "$SAVED_RESPONSE" --source-sha256 "$SOURCE_PIN" \
+  --mapping "$REVIEWED_MAPPING" --mapping-sha256 "$MAPPING_PIN" \
+  --retrieved-at "$ORIGINAL_RECEIPT" --as-of "$ASSESSMENT_TIME" \
+  --provenance SUPPLIED
+```
+
+Use `--competition I1` for Italy. Both timestamp arguments require explicit
+aware ISO-8601 values; if the original receipt is unknown, pass
+`--retrieved-at unknown` (and use UNKNOWN provenance when it is unknown).
+The command reads bounded local input files, calls the same `normalize`
+function and shared readiness report, and prints the report JSON to stdout.
+Exit zero means a report was produced, not readiness or authenticity.
+Invalid input produces a rejection and nonzero exit. It performs no network
+requests, changes no files and intentionally supplies no history or quotes;
+use the Python API with separately pinned history inputs for those gates.
+
 ## SP1 2026 cancellation quarantine
 
 The native PD/2014 season-2026 fixture 564698 with CANCELLED status, REGULAR

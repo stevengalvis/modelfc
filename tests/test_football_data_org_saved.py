@@ -1,13 +1,17 @@
 """Synthetic full-season responses. No genuine provider records or receipts."""
+from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
 from datetime import date, timedelta
+from io import StringIO
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
 from modelfc.acquisition_storage import fingerprint
 from modelfc.five_league_readiness import report
-from modelfc.providers.football_data_org_saved import normalize
+from modelfc.providers.football_data_org_saved import main, normalize
 from modelfc.spain_italy_readiness import CalendarRejected
 from tests.test_pl_calendar import NOW, synthetic
 
@@ -211,3 +215,74 @@ class NativeSavedTests(TestCase):
                 match['utcDate'] = '2026-07-31T21:59:59Z'
                 with self.assertRaisesRegex(CalendarRejected, '^FIXTURE_TIME_REJECTED$'):
                     convert(code, payload=payload)
+
+
+class NativeSavedCommandTests(TestCase):
+    def invoke(self, code='SP1', *, receipt=NOW.isoformat(), source_pin=None,
+               mapping_pin=None, source_bytes=None, omit_receipt=False):
+        raw, mapping = map(wire, inputs(code))
+        if source_bytes is not None:
+            raw = source_bytes
+        with TemporaryDirectory() as directory:
+            source_path, mapping_path = Path(directory) / 'response.bin', Path(directory) / 'mapping.json'
+            source_path.write_bytes(raw)
+            mapping_path.write_bytes(mapping)
+            args = ['--source', str(source_path), '--source-sha256', source_pin or fingerprint(raw),
+                    '--mapping', str(mapping_path), '--mapping-sha256', mapping_pin or fingerprint(mapping),
+                    '--competition', code, '--season-year', '2026',
+                    '--selected-day', '2026-10-16', '--as-of', NOW.isoformat(),
+                    '--provenance', 'SYNTHETIC']
+            if not omit_receipt:
+                args.extend(['--retrieved-at', receipt])
+            out, err = StringIO(), StringIO()
+            with redirect_stdout(out), redirect_stderr(err), patch('socket.socket', side_effect=AssertionError('network')):
+                if omit_receipt:
+                    with self.assertRaises(SystemExit) as raised:
+                        main(args)
+                    return raised.exception.code, out.getvalue(), err.getvalue()
+                status = main(args)
+            self.assertEqual(source_path.read_bytes(), raw)
+            self.assertEqual(mapping_path.read_bytes(), mapping)
+            self.assertEqual(set(Path(directory).iterdir()), {source_path, mapping_path})
+            return status, out.getvalue(), err.getvalue()
+
+    def test_cli_matches_offline_report_for_both_leagues(self):
+        for code in ('SP1', 'I1'):
+            with self.subTest(code=code):
+                status, out, err = self.invoke(code)
+                self.assertEqual((status, err), (0, ''))
+                result = json.loads(out)
+                e = convert(code)
+                self.assertEqual(result, report({code: e}, as_of=NOW, spain_italy=True))
+                self.assertEqual(result['provider_requests'], 0)
+                self.assertFalse(result['live'])
+                self.assertFalse(result['validated'])
+                row = next(row for row in result['leagues'] if row['competition'] == code)
+                self.assertEqual(row['markets']['btts']['gates']['calendar']['state'], 'VALID')
+                self.assertFalse(row['markets']['btts']['gates']['calendar']['normalization_authenticated'])
+
+    def test_cli_unknown_old_and_missing_receipts(self):
+        for receipt, expected in (('unknown', 'UNKNOWN'),
+                                  ((NOW - timedelta(hours=7)).isoformat(), 'STALE')):
+            with self.subTest(receipt=receipt):
+                status, out, err = self.invoke(receipt=receipt)
+                self.assertEqual((status, err), (0, ''))
+                row = next(row for row in json.loads(out)['leagues'] if row['competition'] == 'SP1')
+                self.assertEqual(row['markets']['btts']['gates']['calendar']['state'], expected)
+        status, out, err = self.invoke(omit_receipt=True)
+        self.assertEqual((status, out), (2, ''))
+        self.assertIn('--retrieved-at', err)
+
+    def test_cli_rejects_pins_future_naive_and_oversized_inputs(self):
+        for options, reason in (
+            ({'source_pin': '0' * 64}, 'SOURCE_PIN_REJECTED'),
+            ({'mapping_pin': '0' * 64}, 'MAPPING_PIN_REJECTED'),
+            ({'receipt': (NOW + timedelta(seconds=1)).isoformat()}, 'CALENDAR_FUTURE'),
+            ({'receipt': NOW.replace(tzinfo=None).isoformat()}, 'SAVED_READINESS_REJECTED'),
+            ({'source_bytes': b'x' * 2_000_001}, 'SAVED_FILE_SIZE_REJECTED'),
+        ):
+            with self.subTest(reason=reason):
+                status, out, err = self.invoke(**options)
+                self.assertEqual((status, out), (1, ''))
+                self.assertEqual(json.loads(err), {'status': 'REJECTED', 'provider_requests': 0,
+                                                   'reason': reason})
