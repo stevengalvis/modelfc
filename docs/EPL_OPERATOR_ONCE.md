@@ -189,6 +189,39 @@ if the operator process dies; afterward reconcile unit/cgroup, claims, retained
 responses and reservations. An unknown/partial result is not zero calls or a retry
 permit. A new admission cannot bypass the primitive's same-day claim.
 
+### Read-only commissioning admission check
+
+From the already accepted physical release directory, run the following as
+`modelfc-runtime`. Use the release interpreter and a clean environment. This
+check does not need the service's credential-loading launcher.
+
+```bash
+/usr/bin/env -i PATH=/usr/bin:/bin HOME=/nonexistent LANG=C.UTF-8 \
+  PYTHONPATH="$PWD/src" ./.venv/bin/python -B -P -s -m modelfc.pl_prepare_entry --check
+```
+
+Exit 0 prints JSON with `ADMISSION_READY`. Exit 1 prints `HOLD` and a fixed
+reason for the first rejected prerequisite.
+
+- `RUNTIME_IDENTITY_REJECTED` for missing or incorrect runtime identity.
+- `ADMISSION_FILE_OR_WINDOW_REJECTED` for unreadable or invalid protected
+  admission, including inadequate time before the attested next E1 trigger.
+- `RELEASE_BINDING_REJECTED` for a release path or marker mismatch or read failure.
+- `AUTHORIZATION_OR_QUOTA_REJECTED` for protected authorization read, binding,
+  validity or recorded provider quota checks.
+- `E1_OVERLAP_OR_UNKNOWN` when the service is busy or its idle state cannot be confirmed.
+- `FINAL_RECHECK_REJECTED` when the time bounds or protected admission recheck fail.
+- `UNKNOWN_ARGUMENTS` for any other argument combination. No admission reads occur.
+
+Both check outcomes report zero provider requests. The check loads no provider
+credential and makes no claim, lock, registry or runtime writes. Admission is a
+point-in-time result for commissioning only. Model qualification, E0 data
+freshness, live pilot status and full parity require separate evidence. Before
+any pilot, review fresh retained E0 history and calendar, verify market
+qualification, confirm shared budget capacity and the E1 reserve, and obtain
+separate explicit approval for the bounded pilot. The launcher with no
+arguments still follows the finite preparation path above.
+
 Offline coverage is in `tests.test_pl_prepare_entry`,
 `tests.test_prospective_launch` and `tests.test_pl_operator_once`. It mocks host
 boundaries and forbids sockets in the admission/primitive tests. It is not evidence
