@@ -70,12 +70,17 @@ class AdmissionTests(unittest.TestCase):
             (self.authorization, ValueError('private value'), 'AUTHORIZATION_OR_QUOTA_REJECTED', self.manager),
             (self.manager, subprocess.TimeoutExpired('private command', 5), 'E1_OVERLAP_OR_UNKNOWN', None),
         ):
-            with self.subTest(reason=reason), patch.object(boundary, 'side_effect', failure):
-                if later is not None:
-                    later.reset_mock()
-                self.assert_hold(reason, '--check')
-                if later is not None:
-                    later.assert_not_called()
+            with self.subTest(reason=reason):
+                previous = boundary.side_effect
+                boundary.side_effect = failure
+                try:
+                    if later is not None:
+                        later.reset_mock()
+                    self.assert_hold(reason, '--check')
+                    if later is not None:
+                        later.assert_not_called()
+                finally:
+                    boundary.side_effect = previous
 
     def test_check_uses_real_authorization_quota_validation(self):
         authorization = dict(self.auth, version=1, max_requests=2,
@@ -121,6 +126,16 @@ class AdmissionTests(unittest.TestCase):
     def test_no_arguments_keep_generic_admission_failure(self):
         self.runtime.side_effect = ValueError('private identity')
         self.assert_hold('EPL_RUNTIME_ADMISSION_REJECTED')
+
+    def test_direct_main_without_arguments_ignores_callers_command_line(self):
+        stdout = io.StringIO()
+        with patch.object(entry.sys, 'argv', ['caller', '--unrelated']), redirect_stdout(stdout):
+            code = entry.main()
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(stdout.getvalue()), {
+            'status': 'RETAINED_UNREVIEWED', 'provider_requests': 2})
+        self.prepare.assert_called_once_with(enabled=True, authorization_path=entry.AUTHORIZATION,
+                                             authorization_sha256='b'*64)
 
     def test_admitted_once_fixed_arguments_no_secret_in_manager_environment(self):
         self.assertEqual(entry.run()['status'], 'RETAINED_UNREVIEWED')

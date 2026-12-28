@@ -108,8 +108,8 @@ def run(*, check=False):
                             authorization_sha256=pin)
 
 
-def main(argv=None):
-    args = list(sys.argv[1:] if argv is None else argv)
+def main(argv=()):
+    args = list(argv)
     if args == ['--check']:
         result = run(check=True)
         success_status = 'ADMISSION_READY'
@@ -124,4 +124,4 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))
