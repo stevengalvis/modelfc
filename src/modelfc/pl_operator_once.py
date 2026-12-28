@@ -21,7 +21,48 @@ from modelfc.providers.oddspapi import BASE_URL, USER_AGENT, _NoRedirect
 from modelfc.providers.oddspapi_saved_response import _json
 
 MAX_BYTES = 8 * 1024 * 1024
+MARKET_METADATA_MAX_BYTES = 16 * 1024 * 1024
+KIND_MAX_BYTES = {
+    'FIXTURE_DISCOVERY': MAX_BYTES,
+    'MARKET_METADATA': MARKET_METADATA_MAX_BYTES,
+}
+ALLOWED_FAILURE_CODES = frozenset({
+    'EPL_PREPARATION_REJECTED',
+    'EPL_PREPARATION_ALREADY_CLAIMED',
+    'EPL_PREPARATION_AUTHORIZATION_OR_BUDGET_REJECTED',
+    'EPL_PREPARATION_CLAIM_REJECTED',
+    'EPL_PREPARATION_RESERVATION_REJECTED',
+    'EPL_PREPARATION_HTTP_3XX',
+    'EPL_PREPARATION_HTTP_4XX',
+    'EPL_PREPARATION_HTTP_5XX',
+    'EPL_PREPARATION_HTTP_OTHER',
+    'EPL_PREPARATION_TRANSPORT_REJECTED',
+    'EPL_PREPARATION_RESPONSE_EMPTY',
+    'EPL_PREPARATION_RESPONSE_OVERSIZE',
+    'EPL_PREPARATION_TIMESTAMP_REJECTED',
+    'EPL_PREPARATION_INVALID_JSON_OR_LIST',
+    'EPL_PREPARATION_RETENTION_REJECTED',
+    'EPL_PREPARATION_COMPLETION_REJECTED',
+    'EPL_SHARED_RESERVE_FLOOR',
+    'AUTHORIZATION_CHANGED',
+    'PERIOD_EXPIRED',
+    'CREDENTIAL_MISSING',
+    'REQUEST_REJECTED',
+    'RUNTIME_IDENTITY_REJECTED',
+    'BUSY',
+})
 LONDON = ZoneInfo('Europe/London')
+
+
+def _http_failure_code(status):
+    if type(status) is int:
+        if 300 <= status < 400:
+            return 'EPL_PREPARATION_HTTP_3XX'
+        if 400 <= status < 500:
+            return 'EPL_PREPARATION_HTTP_4XX'
+        if 500 <= status < 600:
+            return 'EPL_PREPARATION_HTTP_5XX'
+    return 'EPL_PREPARATION_HTTP_OTHER'
 
 
 def _now():
@@ -70,16 +111,26 @@ class _PreparationClient:
             endpoint, params = 'markets', {'language':'en'}
         else:
             raise AcquisitionRejected('REQUEST_REJECTED')
+        limit = KIND_MAX_BYTES[kind]
         guard.before_request(kind)
         started = _now()
         try:
             request = Request(BASE_URL+'/'+endpoint+'?'+urlencode(dict(params, apiKey=self.key)),
                               headers={'User-Agent':USER_AGENT,'Accept':'application/json'})
             with self.opener.open(request, timeout=30) as response:
-                raw = response.read(MAX_BYTES+1)
-                _require(response.status == 200 and 0 < len(raw) <= MAX_BYTES)
+                if response.status != 200:
+                    raise AcquisitionRejected(_http_failure_code(response.status))
+                raw = response.read(limit+1)
+            if not raw:
+                raise AcquisitionRejected('EPL_PREPARATION_RESPONSE_EMPTY')
+            if len(raw) > limit:
+                raise AcquisitionRejected('EPL_PREPARATION_RESPONSE_OVERSIZE')
             return raw, started, _now()
-        except (HTTPError, URLError, OSError):
+        except AcquisitionRejected:
+            raise
+        except HTTPError as exc:
+            raise AcquisitionRejected(_http_failure_code(getattr(exc, 'code', None))) from None
+        except (URLError, OSError):
             raise AcquisitionRejected('EPL_PREPARATION_TRANSPORT_REJECTED') from None
         finally:
             guard.after_request()
@@ -94,20 +145,26 @@ def prepare(*, authorization_path=None, enabled=False, authorization_sha256=None
     result = {'status':'DISABLED', 'provider_requests':0}
     if enabled is not True:
         return result
+    stage = 'AUTHORIZATION'
+    reservations_consumed = 0
     try:
         acquisition.require_runtime()
         a, pin = _authorization(authorization_path)
         _require(authorization_sha256 is None or authorization_sha256==pin,'AUTHORIZATION_CHANGED')
         day = date.fromisoformat(a['selected_day'])
+        stage = 'SHARED_BUDGET'
         with shared_runner(a['state_dir']) as control_path, private_store(a['private_dir']) as store:
             control = _load(control_path)
             validate_calendar_control(control)
             # Do not roll over or repair control/old uncertain claims here.
-            _require(control['period']['start'] <= _now().date().isoformat() < control['period']['end'])
+            _require(control['period']['start'] <= _now().date().isoformat() < control['period']['end'],
+                     'PERIOD_EXPIRED')
             _require(control['period']['allowance']-control['period']['reserved']-2 >= a['quota_floor'],
                      'EPL_SHARED_RESERVE_FLOOR')
+            stage = 'CLAIM'
             key = acquisition._name('eplprepclaim', {'competition':'E0','day':day.isoformat()})
             _require(store.get(key) is None, 'EPL_PREPARATION_ALREADY_CLAIMED')
+            stage = 'AUTHORIZATION'
             client = _PreparationClient()
             guard = _RequestBudgetGuard(control_path, control, result,
                 allowed_kinds=('FIXTURE_DISCOVERY','MARKET_METADATA'), invocation_limit=2)
@@ -118,29 +175,64 @@ def prepare(*, authorization_path=None, enabled=False, authorization_sha256=None
             guard.calendar_check = check
             check()
             # Claim before any reservation/write that could have an uncertain outcome.
+            stage = 'CLAIM'
             store.put(key, {'authorization_sha256':pin,'claimed_at':_now().isoformat()})
+            stage = 'RESERVATION'
+            reservations_consumed = 2
             guard.reserve(2)
             receipts = []
             for kind in ('FIXTURE_DISCOVERY','MARKET_METADATA'):
+                stage = kind
+                limit = KIND_MAX_BYTES[kind]
                 raw, started, completed = client.retrieve(kind, day, guard)
-                _require(type(raw) is bytes and 0 < len(raw) <= MAX_BYTES
-                         and started <= completed <= _now())
+                if type(raw) is not bytes or len(raw) == 0:
+                    raise AcquisitionRejected('EPL_PREPARATION_RESPONSE_EMPTY')
+                if len(raw) > limit:
+                    raise AcquisitionRejected('EPL_PREPARATION_RESPONSE_OVERSIZE')
+                if not (started <= completed <= _now()):
+                    raise AcquisitionRejected('EPL_PREPARATION_TIMESTAMP_REJECTED')
                 receipt = {'kind':kind, 'payload_base64':base64.b64encode(raw).decode('ascii'),
                            'payload_sha256':fingerprint(raw), 'started_at':started.isoformat(),
                            'retrieved_at':completed.isoformat(), 'authorization_sha256':pin}
                 name = acquisition._name('eplprepresponse', {'claim':key,'kind':kind})
-                store.put(name, receipt)
-                _require(store.get(name) == receipt)
+                try:
+                    store.put(name, receipt)
+                    if store.get(name) != receipt:
+                        raise AcquisitionRejected('EPL_PREPARATION_RETENTION_REJECTED')
+                except (AcquisitionRejected, OSError, ValueError, TypeError):
+                    raise AcquisitionRejected('EPL_PREPARATION_RETENTION_REJECTED') from None
                 # Retain even malformed response bytes; no successful preparation on error.
-                _require(type(_json(raw)) is list)
+                try:
+                    parsed = _json(raw)
+                except (ValueError, UnicodeError, TypeError):
+                    raise AcquisitionRejected('EPL_PREPARATION_INVALID_JSON_OR_LIST') from None
+                if type(parsed) is not list:
+                    raise AcquisitionRejected('EPL_PREPARATION_INVALID_JSON_OR_LIST')
                 receipts.append({'name':name,'sha256':fingerprint(encoded(receipt))})
+            stage = 'FINAL_CHECK'
             check()
+            stage = 'COMPLETION'
             result.update(status='RETAINED_UNREVIEWED', receipts=receipts,
-                          authorization_sha256=pin, publication_allowed=False)
+                          authorization_sha256=pin, publication_allowed=False,
+                          reservations_consumed=reservations_consumed)
             store.put(acquisition._name('eplprepcomplete',key), result)
-    except (ValueError, OSError, KeyError, TypeError, AttributeError):
+    except (ValueError, OSError, KeyError, TypeError, AttributeError) as exc:
         # Never print transport URLs, bodies, keys or arbitrary exception strings.
-        result.update(status='HOLD', reason='PREPARATION_INCOMPLETE_OR_REJECTED')
+        if isinstance(exc, AcquisitionRejected) and str(exc) in ALLOWED_FAILURE_CODES:
+            failure_code = str(exc)
+        elif stage in ('AUTHORIZATION', 'SHARED_BUDGET', 'FINAL_CHECK'):
+            failure_code = 'EPL_PREPARATION_AUTHORIZATION_OR_BUDGET_REJECTED'
+        elif stage == 'CLAIM':
+            failure_code = 'EPL_PREPARATION_CLAIM_REJECTED'
+        elif stage == 'RESERVATION':
+            failure_code = 'EPL_PREPARATION_RESERVATION_REJECTED'
+        elif stage in ('FIXTURE_DISCOVERY', 'MARKET_METADATA'):
+            failure_code = 'EPL_PREPARATION_TRANSPORT_REJECTED'
+        else:
+            failure_code = 'EPL_PREPARATION_COMPLETION_REJECTED'
+        result.update(status='HOLD', reason='PREPARATION_INCOMPLETE_OR_REJECTED',
+                      failure_stage=stage, failure_code=failure_code,
+                      reservations_consumed=reservations_consumed)
     return result
 
 

@@ -38,14 +38,26 @@ store, then reserves two requests in shared control before networking:
    through the following local midnight, each converted independently to UTC. No hasOdds filter and no odds retrieval.
 2. `/v4/markets`: language=en.
 
-Both use fixed host/paths, bounded 8 MiB responses, 30-second transport timeouts,
-no redirects and no retries. Existing pacing and fresh authorization checks apply
-before each call. Original bytes, SHA256 and actual request/retrieval timestamps
-are retained privately. Successful result is `RETAINED_UNREVIEWED`, not an approved
-mapping, market coverage or freshness certificate. An existing preparation claim
+Both use fixed host/paths, endpoint-specific bounded responses (8 MiB for
+`/v4/fixtures`, 16 MiB for all-sports `/v4/markets` so historical ~10 MiB
+responses fit within the unchanged 24 MiB private store limit without altering
+the 8 MiB / 25,000-entry offline filtered dictionary contract), 30-second
+transport timeouts, no redirects and no retries. Existing pacing and fresh
+authorization checks apply before each call. Original bytes, SHA256 and actual
+request/retrieval timestamps are retained privately. Successful result is
+`RETAINED_UNREVIEWED`, not an approved mapping, market coverage or freshness
+certificate; filter raw `/v4/markets` offline with
+`modelfc.oddspapi_research_metadata` after separate review. Failures preserve
+`status: HOLD` and `reason: PREPARATION_INCOMPLETE_OR_REJECTED` with fixed
+sanitized `failure_stage`, `failure_code` (distinguishing HTTP status class,
+transport/read, empty, oversize, invalid JSON/list, retention/readback, and
+authorization/budget/claim rejection), `provider_requests` (request-boundary
+count) and `reservations_consumed` without exposing URLs, headers, bodies,
+credentials or arbitrary exception strings. An existing preparation claim
 blocks repetition even with different authorization bytes. A failed first call
-leaves both reservations consumed conservatively; no refund or automatic recovery.
-Partial receipts remain usable for read-only diagnosis, never resumed execution.
+leaves both reservations consumed conservatively; no refund or automatic
+recovery. Partial receipts remain usable for read-only diagnosis, never resumed
+execution.
 
 The operator must pin one authoritative private store; a privileged operator
 choosing another store is outside code-enforced deduplication. Missing, uncertain
