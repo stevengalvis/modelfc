@@ -83,16 +83,23 @@ use the Python API with separately pinned history inputs for those gates.
 
 ## SP1 2026 cancellation quarantine
 
-The native PD/2014 season-2026 fixture 564698 with CANCELLED status, REGULAR
-duration, a 0–0 placeholder and DRAW winner fails with
-`UNFINISHED_SCORE_REJECTED`. Retain the untouched response, its SHA256 and
-original receipt for separate diagnostic review. A separately implemented
-quarantine would require explicit opt-in and independent review of the exact
-native season and fixture, REGULAR_SEASON stage, round 8 and ordered teams
-(Rayo Vallecano home, Athletic Club away) against the original
-pinned bytes. It would have to retain all 380 fixture identities, keep this
-row CANCELLED with null normalized goals, exclude it from played history, and
-keep the Evidence schema unchanged. This adapter has no quarantine mode.
+By default the native PD/2014 season-2026 fixture 564698 fails with
+`UNFINISHED_SCORE_REJECTED` when it contains the cancellation placeholder.
+After independently reviewing the original response, receipt and pinned
+mapping, append `--quarantine-rayo-athletic` to the offline command or pass
+`quarantine_rayo_athletic=True` to `normalize`.
+
+The exception requires native CANCELLED status, REGULAR_SEASON stage, round 8,
+Rayo Vallecano at home and Athletic Club away. The exact native season and
+ordered team IDs must match the pinned reviewed mapping. The score must have
+REGULAR duration, integer 0–0 at full time, DRAW winner, and an explicit
+halftime pair with both goals null or both integer zero.
+
+The adapter preserves the original response bytes, declared season dates,
+receipt, and all 380 fixture identities. Only the placeholder becomes null
+normalized goals. The fixture stays CANCELLED, remains outside played history,
+and can still block readiness as unresolved. Shared date, matchday, ordered
+pair and freshness checks still apply.
 
 The synthetic tests establish source-to-schema checks. SHA256 pins and supplied
 receipts carry provenance claims into the report. The shared gates retain

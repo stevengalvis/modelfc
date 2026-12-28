@@ -12,7 +12,7 @@ from unittest.mock import patch
 from modelfc.acquisition_storage import fingerprint
 from modelfc.five_league_readiness import report
 from modelfc.providers.football_data_org_saved import main, normalize
-from modelfc.spain_italy_readiness import CalendarRejected
+from modelfc.spain_italy_readiness import CalendarRejected, calendar, coverage
 from tests.test_pl_calendar import NOW, synthetic
 
 
@@ -48,6 +48,24 @@ def inputs(code):
 
 def wire(payload):
     return json.dumps(payload, ensure_ascii=False, indent=2).encode('utf-8') + b'\n'
+
+
+def cancellation_inputs(code='SP1'):
+    payload, mapping = inputs(code)
+    row = payload['matches'][70]
+    for side, name in (('homeTeam', 'Rayo Vallecano'), ('awayTeam', 'Athletic Club')):
+        identity = row[side]['id']
+        for binding in mapping['team_bindings']:
+            if binding['source_team_id'] == str(identity):
+                binding['source_name'] = name
+        for match in payload['matches']:
+            for team in (match['homeTeam'], match['awayTeam']):
+                if team['id'] == identity:
+                    team['name'] = name
+    row.update(id=564698, status='CANCELLED', utcDate='2026-10-10T18:00:00Z')
+    row['score'].update(fullTime={'home': 0, 'away': 0}, winner='DRAW',
+                        halfTime={'home': None, 'away': None})
+    return payload, mapping, row
 
 
 def convert(code='SP1', *, payload=None, mapping=None, **overrides):
@@ -203,6 +221,91 @@ class NativeSavedTests(TestCase):
         self.assertIsNone(result['goals'])
         self.assertEqual(calendar_gate(e)['reason'], 'CALENDAR_PRIOR_UNRESOLVED')
 
+    def test_exact_opt_in_keeps_original_evidence_and_unresolved_fixture(self):
+        payload, mapping, row = cancellation_inputs()
+        for halftime in (None, 0):
+            with self.subTest(halftime=halftime):
+                row['score']['halfTime'] = {'home': halftime, 'away': halftime}
+                raw, reviewed = wire(payload), wire(mapping)
+                with self.assertRaisesRegex(CalendarRejected, '^UNFINISHED_SCORE_REJECTED$'):
+                    convert(payload=raw, mapping=reviewed)
+                e = convert(payload=raw, mapping=reviewed, quarantine_rayo_athletic=True)
+                bundle = json.loads(e.calendar)
+                self.assertEqual(bundle['source_payload'].encode('utf-8'), raw)
+                self.assertEqual(bundle['source_sha256'], fingerprint(raw))
+                self.assertEqual(e.mapping, reviewed)
+                self.assertEqual(bundle['retrieved_at'], NOW.isoformat())
+                self.assertEqual((bundle['season_start'], bundle['season_end']), ('2026-08-01', '2027-05-31'))
+                self.assertEqual([r['fixture_id'] for r in bundle['matches']],
+                                 [str(r['id']) for r in payload['matches']])
+                self.assertEqual(bundle['matches'][70], {
+                    'fixture_id': '564698', 'kickoff': row['utcDate'], 'matchday': 8,
+                    'home_id': str(row['homeTeam']['id']), 'away_id': str(row['awayTeam']['id']),
+                    'home_name': 'Rayo Vallecano', 'away_name': 'Athletic Club',
+                    'status': 'CANCELLED', 'goals': None,
+                })
+                self.assertEqual(sum(r['status'] == 'FT' for r in bundle['matches']), 1)
+                self.assertEqual(calendar_gate(e)['reason'], 'CALENDAR_PRIOR_UNRESOLVED')
+                self.assertFalse(calendar_gate(e)['normalization_authenticated'])
+                _, _, fixtures = calendar(e, NOW)
+                # The cancellation predates the selected day. The only FT is on it.
+                self.assertEqual(coverage(fixtures, (), e, 'btts', NOW)['prior_matches'], 0)
+
+        for receipt, state in ((None, 'UNKNOWN'), (NOW - timedelta(hours=7), 'STALE')):
+            with self.subTest(state=state):
+                e = convert(payload=payload, mapping=mapping, quarantine_rayo_athletic=True,
+                            retrieved_at=receipt)
+                self.assertEqual(calendar_gate(e)['state'], state)
+
+    def test_opt_in_rejects_near_misses_and_keeps_shared_gates(self):
+        for case in ('fixture', 'round', 'stage', 'status', 'season', 'team_id', 'missing_id',
+                     'reversed', 'name', 'duration', 'winner', 'score', 'bool_score', 'halftime',
+                     'bool_halftime', 'missing_halftime', 'second_placeholder', 'played', 'source_pin',
+                     'mapping_pin', 'duplicate_pair', 'incomplete_round', 'opening_date'):
+            payload, mapping, row = cancellation_inputs()
+            score = row['score']
+            mutations = {
+                'fixture': lambda: row.update(id=564699),
+                'round': lambda: row.update(matchday=9),
+                'stage': lambda: row.update(stage='PLAYOFFS'),
+                'status': lambda: row.update(status='POSTPONED'),
+                'season': lambda: row['season'].update(id=900002),
+                'team_id': lambda: row['homeTeam'].update(id=9999),
+                'missing_id': lambda: row['awayTeam'].pop('id'),
+                'reversed': lambda: row.update(homeTeam=row['awayTeam'], awayTeam=row['homeTeam']),
+                'name': lambda: row['homeTeam'].update(name='Rayo Vallecano de Madrid'),
+                'duration': lambda: score.update(duration='EXTRA_TIME'),
+                'winner': lambda: score.update(winner=None),
+                'score': lambda: score['fullTime'].update(home=1),
+                'bool_score': lambda: score['fullTime'].update(home=False),
+                'halftime': lambda: score['halfTime'].update(home=0),
+                'bool_halftime': lambda: score.update(halfTime={'home': False, 'away': 0}),
+                'missing_halftime': lambda: score.pop('halfTime'),
+                'second_placeholder': lambda: payload['matches'][71].update(status='CANCELLED', score=score),
+                'played': lambda: payload['resultSet'].update(played=2),
+                'duplicate_pair': lambda: payload['matches'][71].update(
+                    homeTeam=row['homeTeam'], awayTeam=row['awayTeam']),
+                'incomplete_round': lambda: payload['matches'][71].update(matchday=9),
+                'opening_date': lambda: payload['matches'][1].update(utcDate='2026-07-31T21:59:59Z'),
+            }
+            options = {}
+            if case in ('source_pin', 'mapping_pin'):
+                options[case.replace('_pin', '_sha256')] = '0' * 64
+            else:
+                mutations[case]()
+            with self.subTest(case=case), self.assertRaises(CalendarRejected):
+                convert(payload=payload, mapping=mapping, quarantine_rayo_athletic=True, **options)
+
+        payload, mapping, _ = cancellation_inputs('I1')
+        with self.assertRaisesRegex(CalendarRejected, '^UNFINISHED_SCORE_REJECTED$'):
+            convert('I1', payload=payload, mapping=mapping, quarantine_rayo_athletic=True)
+        payload, mapping, _ = cancellation_inputs()
+        payload['filters']['season'] = '2027'
+        mapping['season_year'] = 2027
+        with self.assertRaisesRegex(CalendarRejected, '^UNFINISHED_SCORE_REJECTED$'):
+            convert(payload=payload, mapping=mapping, quarantine_rayo_athletic=True,
+                    season_year=2027, selected_day=date(2027, 10, 16))
+
     def test_season_bounds_use_local_day_and_preserve_declared_dates(self):
         for code in ('SP1', 'I1'):
             with self.subTest(code=code):
@@ -219,8 +322,12 @@ class NativeSavedTests(TestCase):
 
 class NativeSavedCommandTests(TestCase):
     def invoke(self, code='SP1', *, receipt=NOW.isoformat(), source_pin=None,
-               mapping_pin=None, source_bytes=None, omit_receipt=False):
+               mapping_pin=None, source_bytes=None, omit_receipt=False, cancellation=False,
+               quarantine=False):
         raw, mapping = map(wire, inputs(code))
+        if cancellation:
+            payload, contract, _ = cancellation_inputs(code)
+            raw, mapping = wire(payload), wire(contract)
         if source_bytes is not None:
             raw = source_bytes
         with TemporaryDirectory() as directory:
@@ -234,6 +341,8 @@ class NativeSavedCommandTests(TestCase):
                     '--provenance', 'SYNTHETIC']
             if not omit_receipt:
                 args.extend(['--retrieved-at', receipt])
+            if quarantine:
+                args.append('--quarantine-rayo-athletic')
             out, err = StringIO(), StringIO()
             with redirect_stdout(out), redirect_stderr(err), patch('socket.socket', side_effect=AssertionError('network')):
                 if omit_receipt:
@@ -245,6 +354,19 @@ class NativeSavedCommandTests(TestCase):
             self.assertEqual(mapping_path.read_bytes(), mapping)
             self.assertEqual(set(Path(directory).iterdir()), {source_path, mapping_path})
             return status, out.getvalue(), err.getvalue()
+
+    def test_cli_quarantine_requires_explicit_opt_in(self):
+        status, out, err = self.invoke(cancellation=True)
+        self.assertEqual((status, out), (1, ''))
+        self.assertEqual(json.loads(err)['reason'], 'UNFINISHED_SCORE_REJECTED')
+        status, out, err = self.invoke(cancellation=True, quarantine=True)
+        self.assertEqual((status, err), (0, ''))
+        result = json.loads(out)
+        self.assertEqual(result['provider_requests'], 0)
+        self.assertFalse(result['live'])
+        self.assertFalse(result['validated'])
+        row = next(row for row in result['leagues'] if row['competition'] == 'SP1')
+        self.assertEqual(row['markets']['btts']['gates']['calendar']['reason'], 'CALENDAR_PRIOR_UNRESOLVED')
 
     def test_cli_matches_offline_report_for_both_leagues(self):
         for code in ('SP1', 'I1'):
