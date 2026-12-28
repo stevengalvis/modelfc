@@ -102,6 +102,12 @@
     "expiry": "2027-03-01"
   },
   {
+    "file": "src/modelfc/providers/football_data_org_saved.py",
+    "reason": "docs/FOOTBALL_DATA_ORG_SP1_I1_SAVED.md documents the local saved-calendar readiness report command.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
     "file": "src/modelfc/refresh_cadence.py",
     "reason": "docs/AUTOMATIC_RESEARCH_SETTLEMENT.md documents the operator cadence inspection command.",
     "owner": "stevengalvis",
