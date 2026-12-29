@@ -87,3 +87,53 @@ class BookTests(unittest.TestCase):
         self.assertEqual(group['scored'],1)
         self.assertEqual(group['roi'],-.5)
         self.assertEqual(group['voids'],1)
+
+    def test_prospective_boundaries_and_overlap(self):
+        start = b.TRIAL_START
+        def pick(p, strategy="best_value", market="TEAM_TOTAL", league="E1", seconds=0):
+            return dict(strategy=strategy, published_at_utc=(start+timedelta(seconds=seconds)).isoformat(),
+                        result="PENDING", profit_units=None,
+                        offer=dict(competition=league, provider="synthetic", provider_fixture_id=str(p),
+                                   kickoff_utc=(start+timedelta(days=2)).isoformat(), market_type=market,
+                                   model_probability=p if market == "BTTS" else p*.9,
+                                   decisive_model_probability=p, no_vig_market_probability=.4))
+        rows = [pick(.4999), pick(.5), pick(.64999), pick(.65), pick(.7, "higher_probability"),
+                pick(.61, market="BTTS"), pick(.55, seconds=-1), pick(.56, seconds=1), pick(.59, league="E0")]
+        with patch('socket.socket', side_effect=AssertionError):
+            groups = b._trial(rows, start, {}, None)
+        self.assertEqual([r["picks"] for r in groups], [4,1,2,1,0,1])
+        self.assertTrue(all(r["roi"] is None and r["calibration"] is None for r in groups))
+        self.assertEqual(groups[2]["strategy"], "best_value_50_to_below_65")
+        rows[1].update(result="WIN", profit_units=1.2)
+        rows[2].update(result="PUSH", profit_units=0)
+        arm = b._trial(rows, start, {}, None)[2]
+        self.assertEqual(arm["roi"], .6)
+        self.assertEqual(arm["scored"], 1)
+        self.assertEqual(arm["calibration"]["model"], .5)
+        self.assertEqual(arm["calibration"]["overprediction_pp"], -50)
+
+    def test_forward_reader_and_missing_evidence(self):
+        f = self.fixture(picks.StrategyTests)
+        f.independent()
+        before = f.fx.state_bytes()
+        self.assertEqual(b.read(f.state)["prospective_trial"]["status"], "SCHEDULED")
+        with patch.object(b, "TRIAL_START", f.now):
+            trial = b.read(f.state)["prospective_trial"]
+            self.assertEqual(trial["status"], "TRACKING")
+            self.assertGreater(trial["groups"][0]["picks"], 0)
+        self.assertEqual(before, f.fx.state_bytes())
+        with patch.object(b.pub, "read", side_effect=ValueError("secret")):
+            trial = b.read(f.state)["prospective_trial"]
+        self.assertEqual(trial["status"], "READ_FAILED")
+        self.assertEqual(trial["groups"], [])
+
+    def test_price_decomposition_and_calibration(self):
+        detail = b._price_diagnostics([(-.06, 3600, 0, -.06), (-.1, 3601, -.02, -.06)])
+        self.assertEqual(detail["final_hour"]["mean_fair_change_pp"], 0)
+        self.assertEqual(detail["earlier"]["mean_fair_change_pp"], -2)
+        self.assertAlmostEqual(detail["all_matched"]["mean_later_proxy"], -.08)
+        self.assertAlmostEqual(detail["all_matched"]["mean_entry_proxy"], -.06)
+        self.assertIsNone(b._price_diagnostics([])["all_matched"]["mean_fair_change_pp"])
+        actual = b._calibration([(.7,.6,1),(.8,.65,0)])
+        self.assertEqual(actual["overprediction_pp"],25)
+        self.assertEqual(actual["bookmaker"],.625)
