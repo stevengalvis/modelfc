@@ -170,3 +170,124 @@ def consume(forecast_raw, saved, *, forecast_sha256, binding_raw, binding_sha256
             quotes=[asdict(q) for q in sorted(quotes, key=lambda q: q.outcome)]))
     except (KeyError, TypeError, AttributeError, OverflowError, RecursionError) as exc:
         raise ValueError('CORNER_REPLAY_REJECTED') from exc
+
+
+SHADOW_LINES = (3.5, 4.5, 5.5, 6.5)
+
+
+def compare_shadow(forecast_raw, saved, *, forecast_sha256, binding_raw, binding_sha256,
+                   team_side, line, as_of, enabled=False):
+    """Disabled-by-default offline shadow comparison over validated consume() output.
+
+    Compares frozen home or away team-corner probabilities on half-integer lines
+    3.5, 4.5, 5.5, 6.5 against paired saved FanDuel decimal prices.
+    Returns immutable canonical research bytes; never writes, activates, or recommends.
+    """
+    require(enabled is True, 'OPT_IN_REQUIRED')
+    require(team_side in ('HOME', 'AWAY'), 'UNSUPPORTED_CORNER_MARKET')
+    require(type(line) in (int, float) and math.isfinite(line)
+            and float(line) in SHADOW_LINES, 'UNSUPPORTED_SHADOW_LINE')
+    replay_raw = consume(
+        forecast_raw,
+        saved,
+        forecast_sha256=forecast_sha256,
+        binding_raw=binding_raw,
+        binding_sha256=binding_sha256,
+        team_side=team_side,
+        line=float(line),
+        as_of=as_of,
+        enabled=True,
+    )
+    try:
+        replay = json.loads(replay_raw)
+        replay_sha256 = fingerprint(replay_raw)
+        binding = json.loads(binding_raw)
+        quotes = replay['quotes']
+        require(isinstance(quotes, list) and len(quotes) == 2, 'SHADOW_PAIR_REJECTED')
+        by_side = {}
+        for q in quotes:
+            outcome = q['outcome'].lower()
+            require(outcome in ('over', 'under') and outcome not in by_side, 'SHADOW_PAIR_REJECTED')
+            require(q['status'] == 'AVAILABLE' and q['line'] == float(line), 'SHADOW_PAIR_REJECTED')
+            price = q['decimal_odds']
+            require(type(price) in (int, float) and math.isfinite(price) and price > 1.0,
+                    'SHADOW_PRICE_REJECTED')
+            by_side[outcome] = q
+        require(set(by_side) == {'over', 'under'}, 'SHADOW_PAIR_REJECTED')
+        require(by_side['over']['market_id'] == by_side['under']['market_id'], 'SHADOW_PAIR_REJECTED')
+        require(binding.get('bookmaker') == 'fanduel', 'SHADOW_BOOKMAKER_REJECTED')
+
+        probs = replay['probabilities']
+        over_p, under_p, equal_p = probs['over'], probs['under'], probs['equal']
+        for p in (over_p, under_p, equal_p):
+            require(type(p) in (int, float) and math.isfinite(p) and 0.0 <= p <= 1.0,
+                    'SHADOW_PROBABILITY_REJECTED')
+        require(equal_p == 0.0 and math.isclose(
+            math.fsum((over_p, under_p, equal_p)), 1.0, rel_tol=0.0, abs_tol=1e-9),
+            'SHADOW_PROBABILITY_REJECTED')
+
+        implied = {side: 1.0 / float(by_side[side]['decimal_odds']) for side in ('over', 'under')}
+        overround = math.fsum((implied['over'], implied['under']))
+        require(math.isfinite(overround) and overround > 0.0, 'SHADOW_PRICE_REJECTED')
+
+        sides = {}
+        for side in ('over', 'under'):
+            q = by_side[side]
+            price = float(q['decimal_odds'])
+            model_p = float(probs[side])
+            imp_p = implied[side]
+            no_vig_p = imp_p / overround
+            sides[side] = dict(
+                outcome=q['outcome'],
+                decimal_odds=price,
+                model_probability=model_p,
+                implied_probability=imp_p,
+                no_vig_market_probability=no_vig_p,
+                probability_difference=model_p - imp_p,
+                no_vig_probability_difference=model_p - no_vig_p,
+                hypothetical_unit_expected_return=model_p * price,
+                hypothetical_unit_expected_profit=model_p * price - 1.0,
+                changed_at=q['changed_at'],
+                bookmaker_changed_at=q['bookmaker_changed_at'],
+            )
+
+        identity = replay['forecast']['identity']
+        team_name = identity[team_side.lower()]['history_name']
+        record = dict(
+            version=1,
+            mode='OFFLINE_SHADOW_COMPARISON',
+            research_only=True,
+            prospective_capture=False,
+            live_activation=False,
+            genuine_data_validated=False,
+            publication=False,
+            recommendation=None,
+            provider_requests=0,
+            replay_sha256=replay_sha256,
+            forecast_artifact_sha256=replay['forecast_artifact_sha256'],
+            binding_sha256=replay['binding_sha256'],
+            snapshot_id=replay['snapshot_id'],
+            consumer_implementation_sha256=replay['consumer_implementation_sha256'],
+            payload_sha256=replay['payload_sha256'],
+            metadata_sha256=replay['metadata_sha256'],
+            fixture=dict(
+                competition=identity['competition'],
+                source_fixture_id=str(identity['fixture_id']),
+                quote_fixture_id=binding['quote_fixture_id'],
+                home=identity['home']['history_name'],
+                away=identity['away']['history_name'],
+                kickoff=identity['kickoff'],
+            ),
+            team_side=team_side,
+            team=team_name,
+            line=float(line),
+            as_of=replay['as_of'],
+            bookmaker='fanduel',
+            market_id=by_side['over']['market_id'],
+            overround=overround,
+            sides=sides,
+        )
+        record['comparison_sha256'] = fingerprint(encoded(record))
+        return encoded(record)
+    except (KeyError, TypeError, AttributeError, OverflowError, RecursionError) as exc:
+        raise ValueError('SHADOW_COMPARISON_REJECTED') from exc
