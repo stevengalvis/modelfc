@@ -112,6 +112,13 @@ def consume(forecast_raw, saved, *, forecast_sha256, binding_raw, binding_sha256
     Requires an externally pinned frozen artifact and separately pinned binding.
     Returns immutable canonical research bytes; never writes or recommends.
     """
+    return _consume(forecast_raw, saved, forecast_sha256=forecast_sha256, binding_raw=binding_raw,
+                    binding_sha256=binding_sha256, team_side=team_side, line=line, as_of=as_of,
+                    enabled=enabled, reviewed_teams=None)
+
+
+def _consume(forecast_raw, saved, *, forecast_sha256, binding_raw, binding_sha256,
+             team_side, line, as_of, enabled, reviewed_teams):
     require(enabled is True, 'OPT_IN_REQUIRED')
     require(team_side in ('HOME', 'AWAY'), 'UNSUPPORTED_CORNER_MARKET')
     require(type(line) in (int, float) and math.isfinite(line) and 0 <= line <= 1000
@@ -122,6 +129,8 @@ def consume(forecast_raw, saved, *, forecast_sha256, binding_raw, binding_sha256
         expected = dict(forecast_id=f['forecast_sha256'], competition='E0',
             source_fixture_id=str(f['identity']['fixture_id']), home=names[0], away=names[1],
             kickoff=kickoff.isoformat(), bookmaker='fanduel')
+        if reviewed_teams is not None:
+            expected['reviewed_teams'] = reviewed_teams
         require(isinstance(binding, dict) and set(binding) == set(expected) | {'quote_fixture_id'}
             and all(binding[k] == v for k, v in expected.items())
             and isinstance(binding['quote_fixture_id'], str) and 0 < len(binding['quote_fixture_id']) <= 120,
@@ -132,11 +141,18 @@ def consume(forecast_raw, saved, *, forecast_sha256, binding_raw, binding_sha256
         require(fingerprint(saved.payload) == saved.payload_sha256
                 and fingerprint(saved.metadata) == saved.metadata_sha256, 'CORNER_QUOTE_PIN_REJECTED')
         snapshot = _saved_snapshot(saved.payload, saved.metadata, retrieved)
+        # Only the private operator can supply its independently reviewed crosswalk.
+        # Never rewrite forecast names or provider bytes to make the two agree.
+        if reviewed_teams is not None:
+            names = tuple(t['provider_name'] for t in reviewed_teams)
         candidates = [v for v in snapshot.fixtures if v.identity.competition == 'E0'
             and v.identity.tournament_id == 17 and v.identity.fixture_id == binding['quote_fixture_id']
             and v.identity.kickoff_utc == kickoff and (v.home_team, v.away_team) == tuple(names)]
         require(len(candidates) == 1, 'CORNER_QUOTE_IDENTITY_REJECTED')
         fixture = candidates[0]
+        if reviewed_teams is not None:
+            require((fixture.home_provider_team_id, fixture.away_provider_team_id) ==
+                    tuple(t['provider_id'] for t in reviewed_teams), 'CORNER_QUOTE_IDENTITY_REJECTED')
         family, kind = (('HOME_TEAM_CORNERS', 'teamtotals-corners-team1') if team_side == 'HOME'
                         else ('AWAY_TEAM_CORNERS', 'teamtotals-corners-team2'))
         quotes = [q for q in fixture.quotes if q.family == family and q.market_type == kind
@@ -198,6 +214,10 @@ def compare_shadow(forecast_raw, saved, *, forecast_sha256, binding_raw, binding
         as_of=as_of,
         enabled=True,
     )
+    return _shadow_record(replay_raw, binding_raw, team_side, line)
+
+
+def _shadow_record(replay_raw, binding_raw, team_side, line):
     try:
         replay = json.loads(replay_raw)
         replay_sha256 = fingerprint(replay_raw)
