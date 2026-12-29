@@ -15,3 +15,12 @@ Review the returned canonical bytes, fixture counts, cohort cutoffs and settleme
 ## Release rotation
 
 Before deleting a release pinned by modelfc-research-mcp.service, verify the new physical release and launcher, restart only that service during a quiet period, and confirm its bind mount, release SHA, discovery and readback. A deleted pinned release can cause INVALID_RESEARCH_RELEASE. Keep release validation enabled.
+
+## Comparing frozen picks with the bookmaker
+
+Call `bookmaker_performance` with no parameters. The private reader uses the existing validated publication and strategy histories, including settlement corrections and simulation voids. No new odds, snapshots or bets. The original published series and independent best_value and higher_probability strategies overlap. Never add their returns or sample sizes. Each group is one competition, market and strategy across all available history. Private EPL review candidates are outside these histories.
+
+- **Predictive skill.** Compare Brier score and log loss for the same settled, decisive picks against their saved two-sided, margin-free book probabilities. Positive improvement means lower model loss. Team totals use probabilities conditional on no push. Small or correlated samples and selection effects limit inference.
+- **Simulated returns.** Risk one unit per settled pick at its saved price. Pushes return stake. Pending picks and simulation voids stay outside ROI. Confidence bands use decisive probability. Positive historical ROI alone does not establish a durable edge.
+- **Price movement.** After kickoff, compare the entry price with the last available matching pre-match pair retrieved strictly after publication. Use the same book, forecast and selection. The proxy is entry decimal odds derived from the American price times the later margin-free probability minus one, conditional on no push. Positive means the entry price beat the later fair price. Report the matched count and mean seconds before kickoff. This is a saved snapshot and may be hours old. A true closing price is unverified. Supported for E1 and SP1 team corners and E1 BTTS. No second quote means no comparison.
+- **Missing data.** NO_PICKS and READ_FAILED are distinct. A failed later-price lookup withholds that group's movement and preserves validated settlement scores. Groups with no scored picks have null scores.
