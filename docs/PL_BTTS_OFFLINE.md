@@ -25,7 +25,7 @@ receipt ages, hashes and fixture identity. Quote normalization is shared, not a 
 provider parser. E0/tournament 17, exact ordered names and kickoff, one full-time
 BTTS market and exactly one available Yes/No pair are required. Quote retrieval
 must not precede freezing (equal timestamps are allowed only for this explicit
-offline replay, never prospective evidence); quotes and retrieval must be within 15 minutes of the
+offline replay, never prospective evidence); retrieval must be within five minutes of the
 observation and before kickoff. Provider aliases are not guessed: differing names
 currently block the join.
 

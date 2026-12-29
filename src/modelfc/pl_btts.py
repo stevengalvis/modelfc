@@ -7,6 +7,7 @@ import math
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from modelfc import quote_freshness
 from modelfc.acquisition_planner import utc
 from modelfc.acquisition_storage import encoded, fingerprint
 from modelfc.btts_model import arithmetic_rates, btts_probabilities, MIN_HISTORY
@@ -184,7 +185,7 @@ def consume(forecast, payload, metadata, *, retrieved_at, as_of, binding, bindin
     e = json.loads(forecast.evidence)
     observed, retrieved = utc(as_of), utc(retrieved_at)
     require(timestamp(e['frozen_at']) <= retrieved <= observed < timestamp(e['kickoff'])
-            and observed-retrieved <= timedelta(minutes=15), 'QUOTE_CHRONOLOGY')
+            and quote_freshness.fresh(retrieved, observed), 'QUOTE_CHRONOLOGY')
     snapshot = snapshot_from_bytes(payload, metadata, retrieved_at=retrieved)
     fixtures = [f for f in snapshot.fixtures if f.identity.fixture_id == b['fixture_id']]
     require(len(fixtures) == 1, 'FIXTURE_MISSING_OR_AMBIGUOUS')
@@ -203,10 +204,9 @@ def consume(forecast, payload, metadata, *, retrieved_at, as_of, binding, bindin
                     and q.status == 'AVAILABLE' for q in quotes), 'BTTS_PAIR_REJECTED')
     require(all(math.isclose(q.decimal_odds, 1 + american_odds_terms(_american(q))[0],
                 rel_tol=0, abs_tol=DECIMAL_AMERICAN_ODDS_TOLERANCE) for q in quotes), 'PRICE_CONTRADICTION')
-    require(all(q.changed_at and timestamp(q.changed_at) <= retrieved
-                and observed-timestamp(q.changed_at) <= timedelta(minutes=15)
-                and (q.bookmaker_changed_at is None or (timestamp(q.bookmaker_changed_at) <= retrieved
-                     and observed-timestamp(q.bookmaker_changed_at) <= timedelta(minutes=15)))
+    require(all(q.changed_at and quote_freshness.valid_change(timestamp(q.changed_at), retrieved)
+                and (q.bookmaker_changed_at is None or
+                     quote_freshness.valid_change(timestamp(q.bookmaker_changed_at), retrieved))
                 for q in quotes), 'QUOTE_STALE_OR_UNDATED')
     return encoded({'version': 1, 'mode': 'OFFLINE_REPLAY', 'prospective_capture': False,
         'forecast_id': forecast.identity, 'forecast': forecast.wire(), 'snapshot_id': snapshot.observation_id,

@@ -2,7 +2,8 @@
 from contextlib import contextmanager
 from dataclasses import dataclass
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
+from zoneinfo import ZoneInfo
 import fcntl
 import os
 from pathlib import Path
@@ -124,7 +125,11 @@ def run_once(registry, store_dir, raw, *, operation_id, authority=None, enabled=
     """
     if enabled is not True:return {'state':'DISABLED','provider_requests':0}
     require(type(operation_id) is str and re.fullmatch('[A-Za-z0-9_-]{1,80}',operation_id))
-    require(set(options)=={'contract_raw','reviewed_contract_sha256','competition','season_year',
+    if 'next_day' in options:
+        require(options['next_day'] is True and options.get('selected_day') ==
+                now().astimezone(ZoneInfo('Europe/London')).date() + timedelta(days=1),
+                'NEXT_DAY_SCOPE')
+    require(set(options) - {'next_day'} == {'contract_raw','reviewed_contract_sha256','competition','season_year',
                            'selected_day','bundle_sha256'})
     require(type(sources) in (list,tuple) and len(sources)==5
             and all(type(s) in (list,tuple) and len(s)==4 for s in sources),'RESEARCH_FINITE_SOURCES_REQUIRED')

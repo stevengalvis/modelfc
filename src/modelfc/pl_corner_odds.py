@@ -7,6 +7,7 @@ import math
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from modelfc import quote_freshness
 from modelfc.acquisition_storage import encoded, fingerprint
 from modelfc.acquisition_planner import utc
 from modelfc.corner_forecasts import corner_line_probabilities
@@ -89,7 +90,7 @@ def _forecast(raw, pin):
 def implementation_digest():
     root = Path(__file__).parent
     return fingerprint(encoded({name: fingerprint((root/name).read_bytes()) for name in (
-        'pl_corner_odds.py', 'shared_odds.py', 'providers/oddspapi_saved_response.py',
+        'pl_corner_odds.py', 'quote_freshness.py', 'shared_odds.py', 'providers/oddspapi_saved_response.py',
         'oddspapi_market_inventory.py', 'providers/oddspapi.py', 'corner_forecasts.py',
         'corners.py', 'corner_markets.py', 'btts_market_data.py', 'pl_corner_capture.py',
         'history_coverage.py', 'goal_totals.py', 'acquisition_storage.py', 'acquisition_planner.py')}))
@@ -137,7 +138,7 @@ def _consume(forecast_raw, saved, *, forecast_sha256, binding_raw, binding_sha25
             'CORNER_BINDING_REJECTED')
         observed, retrieved = utc(as_of), utc(saved.retrieved_at)
         require(frozen < retrieved <= observed < kickoff
-                and observed-retrieved <= timedelta(minutes=15), 'CORNER_QUOTE_CHRONOLOGY')
+                and quote_freshness.fresh(retrieved, observed), 'CORNER_QUOTE_CHRONOLOGY')
         require(fingerprint(saved.payload) == saved.payload_sha256
                 and fingerprint(saved.metadata) == saved.metadata_sha256, 'CORNER_QUOTE_PIN_REJECTED')
         snapshot = _saved_snapshot(saved.payload, saved.metadata, retrieved)
@@ -167,8 +168,7 @@ def _consume(forecast_raw, saved, *, forecast_sha256, binding_raw, binding_sha25
             require(q.changed_at is not None, 'CORNER_QUOTE_UNDATED')
             for changed in (q.changed_at, q.bookmaker_changed_at):
                 if changed is not None:
-                    require(timestamp(changed) <= retrieved and timedelta(0) <= observed-timestamp(changed)
-                            <= timedelta(minutes=15), 'CORNER_QUOTE_STALE')
+                    require(quote_freshness.valid_change(timestamp(changed), retrieved), 'CORNER_QUOTE_STALE')
             require(type(q.decimal_odds) in (int, float) and math.isfinite(q.decimal_odds)
                 and q.decimal_odds > 1 and math.isclose(q.decimal_odds,
                     1+american_odds_terms(_american(q))[0], rel_tol=0, abs_tol=DECIMAL_AMERICAN_ODDS_TOLERANCE),

@@ -1,8 +1,9 @@
 """Offline saved-price coverage attached to the shared acquisition preview."""
-from datetime import datetime, timedelta
+from datetime import datetime
 from hashlib import sha256
 import math
 
+from modelfc import quote_freshness
 from modelfc.acquisition_dry_run import preview
 from modelfc.acquisition_planner import utc
 from modelfc.btts_market_data import DECIMAL_AMERICAN_ODDS_TOLERANCE
@@ -14,7 +15,7 @@ from modelfc.oddspapi_market_inventory import MAX_METADATA_BYTES
 from modelfc.shared_odds import snapshot_from_bytes
 
 LINES = (1.5, 2.5, 3.5, 4.5)
-MAX_QUOTE_AGE = timedelta(minutes=15)  # Existing ZEN-63 offline consumer ceiling.
+MAX_QUOTE_AGE = quote_freshness.MAX_AGE
 
 
 def _quote(q, snapshot, as_of):
@@ -32,10 +33,8 @@ def _quote(q, snapshot, as_of):
             for value in (q.changed_at, q.bookmaker_changed_at):
                 if value is not None:
                     changed = utc(datetime.fromisoformat(value.replace('Z', '+00:00')))
-                    if changed > snapshot.retrieved_at:
+                    if not quote_freshness.valid_change(changed, snapshot.retrieved_at):
                         reason = 'FUTURE_TIMESTAMP'
-                    elif as_of - changed > MAX_QUOTE_AGE:
-                        reason = 'STALE'
     return {'status': reason, 'market_id': q.market_id, 'outcome_id': q.outcome_id,
             'decimal_odds': q.decimal_odds, 'american_odds': q.american_odds,
             'changed_at': q.changed_at, 'bookmaker_changed_at': q.bookmaker_changed_at,

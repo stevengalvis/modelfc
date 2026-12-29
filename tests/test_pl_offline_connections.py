@@ -86,7 +86,7 @@ class ConnectionTests(unittest.TestCase):
 
     def test_corner_missing_stale_identity_partial_and_bad_metadata(self):
         for case in ('missing', 'stale', 'future_retrieval', 'kickoff', 'same_time', 'name', 'league',
-                     'missing_side', 'inactive', 'undated', 'future_change', 'stale_change', 'bad_price',
+                     'missing_side', 'inactive', 'undated', 'future_change', 'future_book_change', 'bad_price',
                      'period', 'unknown_outcome', 'duplicate', 'payload_pin', 'metadata_pin'):
             with self.subTest(case=case):
                 rows, definitions = deepcopy(self.rows), integration.metadata()
@@ -102,7 +102,7 @@ class ConnectionTests(unittest.TestCase):
                 elif case == 'inactive': market['marketActive'] = False
                 elif case == 'undated': player.pop('changedAt')
                 elif case == 'future_change': player['changedAt'] = (integration.QUOTE_TIME+timedelta(seconds=1)).isoformat()
-                elif case == 'stale_change': player['changedAt'] = (integration.QUOTE_TIME-timedelta(minutes=16)).isoformat()
+                elif case == 'future_book_change': player['bookmakerChangedAt'] = (integration.QUOTE_TIME+timedelta(seconds=1)).isoformat()
                 elif case == 'bad_price': player['priceAmerican'] = '+1000'
                 elif case == 'period': definitions[1]['period'] = 'p1'
                 elif case == 'unknown_outcome': market['outcomes']['999'] = deepcopy(market['outcomes']['20'])

@@ -107,7 +107,7 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(summary['E0']['fixture_counts'], {'full': 0, 'partial': 0, 'none': 0})
         self.assertEqual(summary['E1']['fixture_counts'], {'full': 2, 'partial': 1, 'none': 2})
         self.assertEqual(summary['MLS']['fixture_counts'], {'full': 1, 'partial': 0, 'none': 0})
-        for line, status in zip(LINES, ('STALE', 'AVAILABLE', 'INCOMPLETE', 'NOT_OBSERVED')):
+        for line, status in zip(LINES, ('AVAILABLE', 'AVAILABLE', 'INCOMPLETE', 'NOT_OBSERVED')):
             available = ['a-full', 'z-full']
             blocked = {'FIXTURE_NOT_OBSERVED': ['a-missing', 'b-missing']}
             if status == 'AVAILABLE':
@@ -147,6 +147,9 @@ class CoverageTests(unittest.TestCase):
             r=self.call(data)
             lines=next(f for f in r['goal_totals']['fixtures'] if f['competition']=='E1')['lines']
             with self.subTest(change=change):
+                if change == 'old':
+                    self.assertEqual(lines[0]['status'], 'AVAILABLE')
+                    continue
                 self.assertNotEqual(lines[0]['status'],'AVAILABLE')
                 self.assertIsNone(lines[0]['paired_prices'])
                 self.assertEqual(lines[1]['status'],'AVAILABLE')

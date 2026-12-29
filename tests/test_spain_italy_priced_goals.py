@@ -112,7 +112,7 @@ class PricedGoalsTests(unittest.TestCase):
         for saved, as_of, now in cases:
             with self.subTest(as_of=as_of, now=now), self.assertRaises(ValueError):
                 run(f, saved, b, as_of=as_of, now=now)
-        self.assertTrue(run(f, s, b, as_of=NOW, now=NOW+timedelta(minutes=14)))
+        self.assertTrue(run(f, s, b, as_of=NOW, now=NOW+timedelta(minutes=5)))
 
     def test_market_line_pair_status_and_metadata_rejections(self):
         f, s, b = evidence()
@@ -137,6 +137,8 @@ class PricedGoalsTests(unittest.TestCase):
             'swapped btts labels': lambda r, d: d[4]['outcomes'][0].__setitem__('outcomeName', 'No'),
             'mixed total main line': lambda r, d: markets(r)['6']['outcomes']['60']['players']['0'].__setitem__('mainLine', False),
         }
+        for label in ('stale btts', 'stale bookmaker time'):
+            self.assertTrue(run(f, mutate(s, variants.pop(label)), b))
         for label, change in variants.items():
             with self.subTest(label=label), self.assertRaises(ValueError):
                 run(f, mutate(s, change), b)

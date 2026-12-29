@@ -1,13 +1,14 @@
 """Offline, pinned SP1/I1 saved-price research; no acquisition or refitting."""
 import argparse
 from dataclasses import asdict
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 import math
 from pathlib import Path
 import sys
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from modelfc import goal_totals
+from modelfc import quote_freshness
 from modelfc.acquisition_planner import utc
 from modelfc.acquisition_storage import encoded, fingerprint
 from modelfc.btts_market_data import DECIMAL_AMERICAN_ODDS_TOLERANCE, timestamp
@@ -43,8 +44,7 @@ def _check_prices(quotes, retrieved, observed, now):
         for value in (q.changed_at, q.bookmaker_changed_at):
             if value is not None:
                 changed = timestamp(value)
-                _require(changed <= retrieved and timedelta(0) <= observed - changed
-                         and now - changed <= timedelta(minutes=15), 'QUOTE_STALE_OR_FUTURE')
+                _require(quote_freshness.valid_change(changed, retrieved), 'QUOTE_STALE_OR_FUTURE')
 
 
 def consume(frozen, saved, *, binding_raw, binding_sha256, line, as_of):
@@ -66,7 +66,7 @@ def consume(frozen, saved, *, binding_raw, binding_sha256, line, as_of):
              and fingerprint(binding_raw) == binding_sha256, 'EVIDENCE_PIN_REJECTED')
     observed, retrieved, now = utc(as_of), utc(saved.retrieved_at), utc(_now())
     _require(frozen.frozen_at < retrieved <= observed <= now < frozen.fixture.kickoff
-             and now - retrieved <= timedelta(minutes=15), 'QUOTE_CHRONOLOGY_REJECTED')
+             and quote_freshness.fresh(retrieved, now), 'QUOTE_CHRONOLOGY_REJECTED')
 
     # Keep the shared consumer authoritative for total line and quote semantics.
     total = goal_totals.consume(frozen, saved, binding_raw=binding_raw,
