@@ -61,8 +61,10 @@ are preserved and loaded only when selected. No CLV, drawdown or benchmarks are
 fabricated; existing model calibration stays with accuracy, not strategy ROI.
 
 Read and write publication capacity is 2,000 records; immutable record size is
-bounded at 64 KiB. New strategy evidence traversal is capped at 10,000 entries and
-1 MB per JSON file. Capacity violations fail explicitly, never silently truncate
+bounded at 64 KiB. The reader counts up to 40,000 entries under prediction-targets
+and 10,000 combined across the other seven evidence roots. Both budgets include
+nested directories and enforce 1 MB per JSON file. The bookmaker MCP reports
+STRATEGY_EVIDENCE_CAPACITY_EXCEEDED separately from other read failures. Capacity violations fail explicitly, never silently truncate
 results or imply an empty history. Current/empty requests do not return historical
 rows; empty pages avoid inventory reconstruction. Populated aggregate reads still
 reconstruct source evidence under shared locks. A materialized, validated summary

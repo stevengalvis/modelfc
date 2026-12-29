@@ -5,6 +5,7 @@ import math
 
 from modelfc import pick_strategies, published_recommendations as pub
 from modelfc.corner_markets import american_odds_terms
+from modelfc.ledger_storage import LedgerError
 
 
 def _prob(value):
@@ -121,8 +122,9 @@ def read(state):
             groups.extend(batch)
             if not batch:
                 unavailable.append([label, "NO_PICKS"])
-        except Exception:
-            unavailable.append([label, "READ_FAILED"])
+        except Exception as exc:
+            capacity = isinstance(exc, LedgerError) and str(exc) == pick_strategies.CAPACITY_ERROR
+            unavailable.append([label, pick_strategies.CAPACITY_ERROR if capacity else "READ_FAILED"])
     return dict(as_of=now.isoformat(), groups=groups, unavailable=unavailable,
                 scope="Validated picks only. Published and independent strategies overlap. Never sum across groups.",
                 scoring="Same decisive picks vs no-vig book. Positive improvement favors model. Simulated one-unit ROI includes pushes.",
