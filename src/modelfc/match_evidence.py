@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 
+from modelfc import quote_freshness
 from modelfc.btts_market_data import BttsFixture, timestamp
 from modelfc.btts_research import read_btts_research
 from modelfc.corner_research import inspect_fixture
@@ -17,7 +18,7 @@ MAX_BTTS_ROWS = 2
 def _age(observed, as_of):
     seconds = (as_of - timestamp(observed)).total_seconds()
     return {"age_seconds": max(0, seconds) if seconds >= 0 else None,
-            "state": "FUTURE" if seconds < 0 else "STALE" if seconds > 300 else "RECENT_RECORDED"}
+            "state": "FUTURE" if seconds < 0 else "STALE" if seconds > quote_freshness.MAX_AGE_SECONDS else "RECENT_RECORDED"}
 
 
 def _same_fixture(saved, fixture):

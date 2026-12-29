@@ -5,10 +5,11 @@ establish integrity, not provider authenticity. The caller supplies as-of time.
 """
 import argparse
 from dataclasses import asdict, dataclass, replace
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import math
 import sys
 
+from modelfc import quote_freshness
 from modelfc.acquisition_planner import utc
 from modelfc.acquisition_storage import encoded, fingerprint
 from modelfc.btts_model import BttsForecast
@@ -85,7 +86,7 @@ def consume(frozen, selected, saved, *, forecast_id, team_forecast_id,
     observed, retrieved = utc(as_of), utc(saved.retrieved_at)
     require(frozen.frozen_at < retrieved <= observed < frozen.fixture.kickoff,
             'QUOTE_CHRONOLOGY_REJECTED')
-    require(observed - retrieved <= timedelta(minutes=15), 'QUOTES_STALE')
+    require(quote_freshness.fresh(retrieved, observed), 'QUOTES_STALE')
     require(fingerprint(saved.payload) == digest(saved.payload_sha256)
             and fingerprint(saved.metadata) == digest(saved.metadata_sha256)
             and fingerprint(binding_raw) == digest(binding_sha256), 'QUOTE_PIN_REJECTED')
@@ -131,7 +132,7 @@ def consume(frozen, selected, saved, *, forecast_id, team_forecast_id,
         for value in (q.changed_at, q.bookmaker_changed_at):
             if value is not None:
                 changed = utc(datetime.fromisoformat(value.replace('Z', '+00:00')))
-                require(changed <= retrieved and timedelta(0) <= observed - changed <= timedelta(minutes=15),
+                require(quote_freshness.valid_change(changed, retrieved),
                         'QUOTES_STALE')
     return encoded({
         'version': VERSION, 'state': 'RESEARCH_ONLY', 'qualified': False, 'live': False,

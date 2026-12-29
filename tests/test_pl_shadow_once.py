@@ -119,16 +119,11 @@ class ShadowTests(TestCase):
         self.assertEqual(self.invoke()['stage'], 'CLAIM_CHECK')
         self.assertEqual(self.f.calls, [(17,)])
 
-    def test_stale_prices_are_unavailable(self):
+    def test_unchanged_prices_in_fresh_active_snapshot(self):
         self.f.instant += timedelta(minutes=17)
         result = self.invoke()
-        self.assertEqual(result['status'], 'NO_VALID_PAIRS', result)
-        self.assertEqual(result['pairs'], 0)
-        with private_store(self.f.private) as store:
-            report = store.get(result['report'])
-        stale = [r for r in report['unavailable'] if r['reason'] == 'CORNER_QUOTE_STALE']
-        self.assertEqual(len(stale), 16)
-        self.assertTrue(all(any(t['outside_window'] for t in r['timestamps']) for r in stale))
+        self.assertEqual(result['status'], 'RECORDED', result)
+        self.assertEqual(result['pairs'], 16)
 
     def test_failure_keeps_reservation_no_secret_no_retry(self):
         with patch.object(self.f.client_type, 'retrieve', side_effect=OSError('private-key')):

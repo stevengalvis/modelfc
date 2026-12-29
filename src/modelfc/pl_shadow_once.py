@@ -275,7 +275,7 @@ def _compare(targets, raw, metadata, observed, as_of):
                     row = dict(fixture=fid, team=team, line=line, reason=str(exc))
                     if str(exc) == 'CORNER_QUOTE_STALE':
                         from modelfc.pl_private_review import quote_evidence
-                        row['timestamps'] = quote_evidence(fixture, team, line, as_of)
+                        row['timestamps'] = quote_evidence(fixture, team, line, observed)
                     unavailable.append(row)
                 else:
                     comparisons.append(json.loads(out))

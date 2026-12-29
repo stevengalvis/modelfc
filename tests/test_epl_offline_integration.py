@@ -471,7 +471,7 @@ class EPLOfflineIntegrationTests(unittest.TestCase):
                     **{**base_kwargs, 'binding_raw': bad_b_raw, 'binding_sha256': fingerprint(bad_b_raw)},
                 )
 
-        # Stale observation and stale quote timestamp.
+        # Stale retrieval fails, while an unchanged price in a current retrieval passes.
         with self.assertRaises(ValueError):
             pl_corner_odds.compare_shadow(
                 forecast_raw, quotes, **{**base_kwargs, 'as_of': QUOTE_TIME + timedelta(minutes=16)}
@@ -480,8 +480,7 @@ class EPLOfflineIntegrationTests(unittest.TestCase):
         stale_row['bookmakerOdds']['fanduel']['markets']['2']['outcomes']['20']['players']['0']['changedAt'] = (
             QUOTE_TIME - timedelta(minutes=16)
         ).isoformat()
-        with self.assertRaises(ValueError):
-            pl_corner_odds.compare_shadow(forecast_raw, saved([stale_row], definitions), **base_kwargs)
+        self.assertTrue(pl_corner_odds.compare_shadow(forecast_raw, saved([stale_row], definitions), **base_kwargs))
 
         # Post-kickoff observation.
         kickoff = pl_corner_odds.timestamp(corner['identity']['kickoff'])

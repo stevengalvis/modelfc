@@ -12,6 +12,7 @@ import math
 from pathlib import Path
 from typing import Any, Iterable
 
+from modelfc import quote_freshness
 from modelfc.corner_forecasts import corner_line_probabilities
 from modelfc.corner_markets import price_corner_market
 from modelfc.corner_opportunities import (
@@ -21,7 +22,7 @@ from modelfc.corner_opportunities import (
 )
 
 
-DEFAULT_MAX_OBSERVATION_AGE_SECONDS = 300
+DEFAULT_MAX_OBSERVATION_AGE_SECONDS = quote_freshness.MAX_AGE_SECONDS
 # Existing normalized availability family identifiers, not provider endpoints.
 _TEAM_FAMILIES = {"HOME": "teamtotals-corners-team1", "AWAY": "teamtotals-corners-team2"}
 _UNUSABLE_OUTCOMES = {"OUTCOME_UNAVAILABLE", "PRICE_UNUSABLE", "PRICE_OR_TIMESTAMP_UNUSABLE"}

@@ -168,6 +168,9 @@ class TeamGoalSavedOddsTests(unittest.TestCase):
                 if variant == 'empty_duplicate': book['markets']['9']['outcomes'] = {}
             if variant == 'extra_player': m['outcomes']['70']['players']['1'] = dict(player)
             saved = repack(self.saved, rows, definitions)
+            if variant in ('old', 'book_old'):
+                self.assertTrue(consume(self.frozen, self.selected, saved, self.binding))
+                continue
             with self.subTest(variant=variant), self.assertRaises(ValueError):
                 consume(self.frozen, self.selected, saved, self.binding)
 
@@ -183,10 +186,10 @@ class TeamGoalSavedOddsTests(unittest.TestCase):
 
     def test_chronology_and_freshness_boundaries(self):
         consume(self.frozen, self.selected, self.saved, self.binding,
-                as_of=NOW + timedelta(minutes=14))  # quotes changed one minute before retrieval
+                as_of=NOW + timedelta(minutes=5))  # quotes changed one minute before retrieval
         cases = ((self.saved, NOW - timedelta(microseconds=1)),
                  (replace(self.saved, retrieved_at=self.frozen.frozen_at), NOW),
-                 (self.saved, NOW + timedelta(minutes=14, microseconds=1)),
+                 (self.saved, NOW + timedelta(minutes=5, microseconds=1)),
                  (self.saved, self.frozen.fixture.kickoff))
         for saved, as_of in cases:
             with self.subTest(as_of=as_of, retrieved=saved.retrieved_at), self.assertRaises(ValueError):

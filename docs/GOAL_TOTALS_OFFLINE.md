@@ -42,7 +42,7 @@ cross-league join. Same-provider fixtures also require this binding. Require one
 fulltime match-totals market and one over/under pair on the exact requested half
 line. Suspended, stale, missing, contradictory and ambiguous quotes fail closed.
 Forecast freeze strictly precedes capture; report time must still precede kickoff;
-retrieval and supplied change timestamps have a 15-minute bound. Quote consumption
+retrieval has a five-minute bound. Changes must not postdate retrieval. Quote consumption
 never reloads history or fits a model. The output separates research probabilities
 and paired prices: `value` and `recommendation` remain null for every league.
 A supplied binding/hash proves consistency, not authenticity or qualification.

@@ -51,7 +51,7 @@ class ReviewTests(TestCase):
             fixture = SimpleNamespace(identity=SimpleNamespace(fixture_id='f'),
                                       quotes=[q for _,rows in entries for q in rows])
             report = dict(comparisons=[r for r,_ in entries], missing=[])
-            return shortlist(targets,report,SimpleNamespace(fixtures=[fixture]),at)['fixtures'][0]
+            return shortlist(targets,report,SimpleNamespace(fixtures=[fixture], retrieved_at=NOW),at)['fixtures'][0]
         entries = [pair(3.5,.65),pair(4.5,.68)]
         self.assertEqual([p['line'] for p in review(entries)['candidates']], [4.5])
         self.assertEqual(review(entries[:1])['state'], 'PRIVATE_CANDIDATE')
@@ -59,6 +59,7 @@ class ReviewTests(TestCase):
         self.assertEqual(review([pair(3.5,.80,1.4,'-250')])['state'], 'NO_QUALIFIER')
         self.assertEqual(review([pair(3.5,.65,1.5,'-200')])['state'], 'NO_QUALIFIER')
         self.assertEqual(review([pair(3.5,.66,1.6,'-167',3.0)])['state'], 'NO_QUALIFIER')
+        self.assertEqual(review(entries,NOW+timedelta(minutes=5))["state"], "NO_FRESH_PAIRS")
         self.assertEqual(review(entries,NOW+timedelta(minutes=15))['state'], 'NO_FRESH_PAIRS')
         with self.assertRaises(ValueError):
             review(entries,kickoff)

@@ -1,6 +1,6 @@
 """Private, point-in-time EPL research. No provider, activation or public ledger."""
-from datetime import timedelta
 
+from modelfc import quote_freshness
 from modelfc.corner_opportunities import qualification_decision_for_policy
 from modelfc.history_coverage import timestamp
 from modelfc.published_recommendations import QUALIFICATION_POLICY
@@ -21,7 +21,7 @@ def quote_evidence(fixture, team, line, observed):
                 continue
             seconds = (observed - timestamp(value)).total_seconds()
             rows.append(dict(outcome=quote.outcome.lower(), field=field, age_seconds=seconds,
-                             outside_window=not 0 <= seconds <= 900))
+                             future_change=seconds < 0))
     return rows
 
 
@@ -41,10 +41,8 @@ def shortlist(targets, report, snapshot, decision_at):
             quotes = {q.outcome.lower(): q for q in index[fid].quotes
                       if q.market_id == pair['market_id'] and q.line == pair['line'] and q.player_id == '0'}
             sides = pair['sides']
-            expiry = min(kickoff, min(timestamp(value) for s in sides.values()
-                                      for value in (s['changed_at'], s['bookmaker_changed_at'])
-                                      if value is not None) + timedelta(minutes=15))
-            if decision_at >= expiry:
+            expiry = min(kickoff, snapshot.retrieved_at + quote_freshness.MAX_AGE)
+            if decision_at >= expiry or not quote_freshness.fresh(snapshot.retrieved_at, decision_at):
                 continue
             fresh += 1
             implied = {k: s['implied_probability'] for k, s in sides.items()}
@@ -72,7 +70,7 @@ def shortlist(targets, report, snapshot, decision_at):
         results.append(dict(fixture=fid, home=names[0], away=names[1], kickoff=kickoff.isoformat(),
                             state=state, valid_pairs=len(pairs), fresh_pairs=fresh,
                             candidates=[row[1] for row in candidates.values()]))
-    return dict(policy='private-e0-higher-probability-v1', decision_at=decision_at.isoformat(),
+    return dict(policy='private-e0-higher-probability-v2', decision_at=decision_at.isoformat(),
                 publication_allowed=False, research_only=True, fixtures=results)
 
 
