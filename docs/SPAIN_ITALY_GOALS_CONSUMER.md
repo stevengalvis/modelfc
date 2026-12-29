@@ -52,9 +52,19 @@ fixture IDs and kickoff times; its finished-state receipt and the CSV receipt
 are used as observed evidence, never as match-end times. The shared model also
 requires sufficient recent league and venue history. A cold start is rejected.
 
-The command re-runs strict native normalization and requires the resulting
+The command defaults to strict native normalization and requires the resulting
 Evidence, including its derived calendar bytes, to match the reviewed supplied
-Evidence exactly. Output contains the frozen model, source and history pins,
+Evidence exactly. If the supplied SP1 2026 calendar was produced with the
+[independently reviewed cancellation quarantine](FOOTBALL_DATA_ORG_SP1_I1_SAVED.md#sp1-2026-cancellation-quarantine),
+append `--quarantine-rayo-athletic` to the command. In Python, pass
+`quarantine_rayo_athletic=True` to `prepare` or `consume`. Use the same
+original native bytes, SHA256 pin and receipt that produced the reviewed
+calendar. Exact Evidence matching still applies. Fixture 564698 remains
+`CANCELLED` with null goals and contributes no played history. If it predates
+the selected day, readiness still reports `CALENDAR_PRIOR_UNRESOLVED` and the
+consumer rejects the cohort with `CALENDAR_NOT_ELIGIBLE`.
+
+Output contains the frozen model, source and history pins,
 receipts, probabilities and implementation hashes. It prints JSON on success;
 invalid input is rejected with a nonzero exit. No files are written by the
 consumer. It accepts no prices and does not calculate EV or recommendations.

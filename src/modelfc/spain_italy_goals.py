@@ -55,7 +55,8 @@ def _history(e, frozen):
     return records, receipt
 
 
-def prepare(evidence, fixture_id, *, native, native_sha256, native_retrieved_at, enabled=False):
+def prepare(evidence, fixture_id, *, native, native_sha256, native_retrieved_at,
+            enabled=False, quarantine_rayo_athletic=False):
     """Freeze once at the actual clock time; no source or receipt is authenticated."""
     require(enabled is True, 'OPT_IN_REQUIRED')
     require(isinstance(evidence, Evidence) and evidence.competition in CONFIG, 'EVIDENCE_REJECTED')
@@ -71,7 +72,7 @@ def prepare(evidence, fixture_id, *, native, native_sha256, native_retrieved_at,
     derived = normalize(native, source_sha256=native_sha256, retrieved_at=native_receipt,
         mapping=e.mapping, mapping_sha256=e.mapping_sha256, competition=e.competition,
         season_year=e.season_year, selected_day=e.selected_day, as_of=frozen,
-        sources=e.sources, provenance=e.provenance)
+        sources=e.sources, provenance=e.provenance, quarantine_rayo_athletic=quarantine_rayo_athletic)
     require(derived == e, 'CALENDAR_BINDING_REJECTED')
     cal, mapping, rows = calendar(e, frozen)
     require(cal['state'] == mapping['state'] == 'VALID', 'CALENDAR_NOT_ELIGIBLE')
@@ -101,13 +102,15 @@ def prepare(evidence, fixture_id, *, native, native_sha256, native_retrieved_at,
     return result
 
 
-def consume(evidence, fixture_id, *, native, native_sha256, native_retrieved_at, lines, enabled=False):
+def consume(evidence, fixture_id, *, native, native_sha256, native_retrieved_at, lines,
+            enabled=False, quarantine_rayo_athletic=False):
     """Produce only unpriced BTTS and full-time match-total probabilities."""
     require(isinstance(lines, (tuple, list)) and 1 <= len(lines) <= 20, 'LINES_REJECTED')
     clean = [totals.line_value(line) for line in lines]
     require(len(clean) == len(set(clean)), 'LINES_REJECTED')
     frozen = prepare(evidence, fixture_id, native=native, native_sha256=native_sha256,
-                     native_retrieved_at=native_retrieved_at, enabled=enabled)
+                     native_retrieved_at=native_retrieved_at, enabled=enabled,
+                     quarantine_rayo_athletic=quarantine_rayo_athletic)
     yes, no = btts_probabilities(frozen.home_rate, frozen.away_rate)
     markets = []
     for line in clean:
@@ -128,6 +131,8 @@ def consume(evidence, fixture_id, *, native, native_sha256, native_retrieved_at,
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--enabled', action='store_true', required=True)
+    parser.add_argument('--quarantine-rayo-athletic', action='store_true',
+                        help='Use the independently reviewed SP1 2026 cancellation quarantine')
     parser.add_argument('--competition', choices=sorted(CONFIG), required=True)
     parser.add_argument('--season-year', type=int, required=True)
     parser.add_argument('--selected-day', type=date.fromisoformat, required=True)
@@ -151,7 +156,8 @@ def main(argv=None):
             sources=((args.history.name, history, args.history_sha256, _time(args.history_retrieved_at)),),
             provenance=args.provenance)
         result = consume(e, args.fixture_id, native=native, native_sha256=args.native_sha256,
-                         native_retrieved_at=_time(args.native_retrieved_at), lines=args.line, enabled=args.enabled)
+                         native_retrieved_at=_time(args.native_retrieved_at), lines=args.line, enabled=args.enabled,
+                         quarantine_rayo_athletic=args.quarantine_rayo_athletic)
         print(encoded(result).decode())
         return 0
     except (ValueError, TypeError, KeyError, AttributeError, OverflowError, OSError, UnicodeError, csv.Error):
