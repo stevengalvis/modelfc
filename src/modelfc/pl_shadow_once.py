@@ -22,6 +22,7 @@ from modelfc.shared_odds import snapshot_from_bytes
 
 DICTIONARY = 'PRIVATE_E0_DICTIONARY'
 WITH_DICTIONARY = 'PRIVATE_E0_FANDUEL_WITH_DICTIONARY'
+PREMATCH = 'PRIVATE_E0_PREMATCH_REVIEW'
 CHUNK = 8 * 1024 * 1024
 
 
@@ -49,10 +50,12 @@ def _read_plan(path, pin):
                           'receipt_sha256', 'discovery_sha256', 'metadata_sha256',
                           'metadata_day', 'bindings', 'reviewed_aliases'}, 'PLAN_SCHEMA')
     require(type(plan['version']) is int and plan['version'] == 1
-            and plan['purpose'] in ('PRIVATE_E0_FANDUEL_CORNERS', DICTIONARY, WITH_DICTIONARY)
+            and plan['purpose'] in ('PRIVATE_E0_FANDUEL_CORNERS', DICTIONARY, WITH_DICTIONARY, PREMATCH)
             and all(type(plan[k]) is int and plan[k] > 0
-                    for k in ('max_requests', 'quota_floor', 'quota_remaining'))
-            and plan['max_requests'] == 1 and plan['quota_remaining'] > plan['quota_floor'],
+                    for k in ('max_requests', 'quota_floor'))
+            and plan['max_requests'] == 1
+            and (_scheduled(plan) or (type(plan['quota_remaining']) is int
+                                     and plan['quota_remaining'] > plan['quota_floor'])),
             'PLAN_SCOPE_OR_QUOTA')
     for k in ('state_dir', 'private_dir', 'capture_dir'):
         require(Path(plan[k]).is_absolute(), 'PLAN_PATH')
@@ -61,10 +64,25 @@ def _read_plan(path, pin):
     if plan['purpose'] in (DICTIONARY, WITH_DICTIONARY):
         require(plan['metadata_day'] == plan['selected_day'] and
                 (plan['metadata_sha256'] is None) == (plan['purpose'] == DICTIONARY), 'DICTIONARY_SCOPE')
+    if plan['purpose'] == PREMATCH:
+        require(date.fromisoformat(plan['metadata_day']) + timedelta(days=1)
+                == date.fromisoformat(plan['selected_day']) and type(plan['bindings']) is dict
+                and len(plan['bindings']) == 7 and type(plan['metadata_sha256']) is str, 'SLATE_SCOPE')
     return plan
 
 
+def _scheduled(plan):
+    return (plan['purpose'] == PREMATCH and plan['quota_observed_at'] is None
+            and plan['quota_remaining'] is None)
+
+
 def _check_time(plan, now, deadline):
+    if _scheduled(plan):
+        issued, expires = (guard._timestamp(plan[k]) for k in ('issued_at', 'expires_at'))
+        require(issued <= now < expires <= issued + timedelta(hours=30)
+                and deadline - timedelta(hours=1) <= expires <= deadline - timedelta(minutes=10)
+                and timedelta(minutes=2) < deadline - now <= timedelta(hours=30), 'WINDOW_CLOSED')
+        return
     issued, expires, observed = (guard._timestamp(plan[k]) for k in
                                  ('issued_at', 'expires_at', 'quota_observed_at'))
     require(observed <= issued <= now < expires <= issued + timedelta(hours=1)
@@ -163,8 +181,8 @@ def _inputs(plan, store, now):
             binding = encoded(dict(_json(binding), reviewed_teams=reviewed))
         targets[fid] = (raw, binding, ids, kickoff, provider_names, reviewed)
     metadata = None
-    if plan['purpose'] == WITH_DICTIONARY:
-        ready = store.get(_dictionary_name('ready', plan['selected_day']))
+    if plan['purpose'] in (WITH_DICTIONARY, PREMATCH):
+        ready = store.get(_dictionary_name('ready', plan['metadata_day']))
         require(ready and ready['metadata_sha256'] == plan['metadata_sha256']
                 and guard._timestamp(ready['verified_at']) <= guard._timestamp(plan['issued_at']), 'DICTIONARY_NOT_READY')
         metadata = _verified_dictionary(store, plan, now, guard._timestamp(ready['verified_at']))
@@ -189,14 +207,18 @@ def _dictionary_name(kind, day, index=None):
 
 
 def _verified_dictionary(store, plan, now, verified_at):
-    day = plan['selected_day']
+    day = plan['metadata_day']
+    # Only a pinned, competition-independent dictionary crosses days. The new
+    # candidate, receipt, discovery and all seven identities are checked above.
+    shared = ('private_dir', 'state_dir')
+    if plan['purpose'] != PREMATCH:
+        shared += ('candidate_sha256', 'receipt_sha256', 'discovery_sha256', 'bindings', 'reviewed_aliases')
     claim = store.get(_dictionary_name('claim', day))
     record = store.get(_dictionary_name('manifest', day))
     require(claim and record and fingerprint(encoded(record)) == plan['metadata_sha256']
             and record['claim_sha256'] == fingerprint(encoded(claim))
             and claim['plan']['purpose'] == DICTIONARY and claim['plan']['selected_day'] == day
-            and all(claim['plan'][k] == plan[k] for k in ('candidate_sha256', 'receipt_sha256',
-                    'discovery_sha256', 'bindings', 'reviewed_aliases', 'private_dir', 'state_dir')),
+            and all(claim['plan'][k] == plan[k] for k in shared),
             'DICTIONARY_PIN')
     start = guard._timestamp(record['started_at'])
     end = guard._timestamp(record['retrieved_at'])
@@ -250,7 +272,11 @@ def _compare(targets, raw, metadata, observed, as_of):
                                         'CORNER_QUOTE_UNDATED', 'CORNER_PRICE_REJECTED',
                                         'CORNER_OUTCOME_MAPPING_REJECTED'}:
                         raise
-                    unavailable.append(dict(fixture=fid, team=team, line=line, reason=str(exc)))
+                    row = dict(fixture=fid, team=team, line=line, reason=str(exc))
+                    if str(exc) == 'CORNER_QUOTE_STALE':
+                        from modelfc.pl_private_review import quote_evidence
+                        row['timestamps'] = quote_evidence(fixture, team, line, as_of)
+                    unavailable.append(row)
                 else:
                     comparisons.append(json.loads(out))
     return dict(comparisons=comparisons, unavailable=unavailable, missing=sorted(set(targets)-seen))
@@ -290,6 +316,9 @@ def run_once(*, authorization_path, authorization_sha256, enabled=False, check_o
             period = control['period']
             require(period['allowance'] - period['reserved'] - 1 >= plan['quota_floor'], 'SHARED_FLOOR')
 
+            executing = False
+            quota_time = None
+
             def check():
                 nonlocal last
                 current = guard.now()
@@ -298,11 +327,18 @@ def run_once(*, authorization_path, authorization_sha256, enabled=False, check_o
                 require(_read_plan(authorization_path, authorization_sha256) == plan, 'PLAN_CHANGED')
                 require(period['start'] <= current.date().isoformat() < period['end'], 'PERIOD')
                 _check_time(plan, current, deadline)
+                if executing and _scheduled(plan):
+                    require(current >= guard._timestamp(plan['expires_at']) - timedelta(minutes=10),
+                            'NOT_DUE')
+                    if quota_time is not None:
+                        require(current - quota_time < timedelta(minutes=5), 'ACCOUNT_EXPIRED')
                 return current
 
             check()
             if check_only is not False:
                 return dict(summary, status='PREFLIGHT_ONLY', fixtures=len(targets))
+            executing = True
+            check()
             budget = _RequestBudgetGuard(path, control, summary,
                                          allowed_kinds=('MARKET_METADATA' if dictionary else TOURNAMENT_KIND,),
                                          invocation_limit=1)
@@ -312,6 +348,15 @@ def run_once(*, authorization_path, authorization_sha256, enabled=False, check_o
             claim_record = dict(plan=plan, authorization_sha256=authorization_sha256,
                                 claimed_at=check().isoformat())
             _put(store, claim, claim_record)
+            if _scheduled(plan):
+                from modelfc.pl_private_review import account_remaining
+                stage = 'ACCOUNT'
+                quota_time = check()
+                remaining = account_remaining()
+                require(remaining - 1 >= plan['quota_floor'], 'PROVIDER_FLOOR')
+                _put(store, guard._name('shadowquota', key),
+                     dict(remaining=remaining, observed_at=check().isoformat(),
+                          authorization_sha256=authorization_sha256))
             stage = 'RESERVATION'
             budget.reserve(1)
             stage = 'TRANSPORT'
@@ -352,6 +397,10 @@ def run_once(*, authorization_path, authorization_sha256, enabled=False, check_o
             require(started <= request_checked <= observed <= as_of < deadline, 'QUOTE_TIME')
             report = _compare(targets, raw, metadata, observed, as_of)
             stage = 'REPORT'
+            if plan['purpose'] == PREMATCH:
+                from modelfc.pl_private_review import shortlist
+                snapshot = snapshot_from_bytes(raw, metadata, retrieved_at=observed)
+                report['private_review'] = shortlist(targets, report, snapshot, check())
             check()
             name = guard._name('shadowreport', key)
             _put(store, name, dict(report, payload_sha256=payload['sha256'],
@@ -374,7 +423,24 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--check', action='store_true')
     mode.add_argument('--execute', action='store_true')
+    parser.add_argument('--systemd-credential', action='store_true')
     args = parser.parse_args()
+    if args.systemd_credential:
+        import os
+        try:
+            guard.require_runtime()
+            plan = _read_plan(args.authorization, args.sha256)
+            require(args.execute and _scheduled(plan), 'SCHEDULE_REQUIRED')
+            path = Path(os.environ['CREDENTIALS_DIRECTORY']) / 'oddspapi.key'
+            require(path.is_absolute() and not path.is_symlink(), 'INVALID_CREDENTIAL')
+            with path.open('rb') as source:
+                key = source.read(513)
+            require(0 < len(key) <= 512 and bool(key.strip()) and
+                    all(33 <= b <= 126 for b in key.strip()), 'INVALID_CREDENTIAL')
+            os.environ['ODDSPAPI_API_KEY'] = key.strip().decode('ascii')
+        except (OSError, KeyError, TypeError, ValueError, OverflowError):
+            print(json.dumps(dict(status='HOLD', stage='SCHEDULE_SETUP')))
+            return 1
     result = run_once(authorization_path=args.authorization, authorization_sha256=args.sha256,
                       enabled=True, check_only=args.check)
     print(json.dumps(result, sort_keys=True))

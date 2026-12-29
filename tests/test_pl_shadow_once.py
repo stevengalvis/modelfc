@@ -124,6 +124,11 @@ class ShadowTests(TestCase):
         result = self.invoke()
         self.assertEqual(result['status'], 'NO_VALID_PAIRS', result)
         self.assertEqual(result['pairs'], 0)
+        with private_store(self.f.private) as store:
+            report = store.get(result['report'])
+        stale = [r for r in report['unavailable'] if r['reason'] == 'CORNER_QUOTE_STALE']
+        self.assertEqual(len(stale), 16)
+        self.assertTrue(all(any(t['outside_window'] for t in r['timestamps']) for r in stale))
 
     def test_failure_keeps_reservation_no_secret_no_retry(self):
         with patch.object(self.f.client_type, 'retrieve', side_effect=OSError('private-key')):
@@ -293,3 +298,81 @@ class ShadowTests(TestCase):
         with patch.object(Store, 'get', altered):
             self.assertEqual(self.invoke()['reason'], 'DICTIONARY_TIME')
         self.assertEqual(self.f.reserved(), 1)
+
+    def test_seven_next_day_fixtures_one_request_and_prior_dictionary(self):
+        from modelfc import pl_corner_research_runner as runner
+        from pathlib import Path
+        import tempfile
+        f = self.f
+        digest = self.dictionary(encoded(metadata()))['metadata_sha256']
+        r = research.ResearchCaptureTests()
+        r.setUp()
+        self.addCleanup(r.doCleanups)
+        for i, match in enumerate(r.data.payload['matches'][:8]):
+            match['utcDate'] = '2026-10-18T12:00:00Z' if i < 7 else '2026-10-17T19:30:00Z'
+        bundle, options = r.data.options()
+        options.pop('as_of')
+        day = NOW.date()+timedelta(days=1)
+        options.update(next_day=True, selected_day=day)
+        registry = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        info = registry.stat()
+        auth = runner.RegistryAuthority(str(registry), info.st_dev, info.st_ino, info.st_uid)
+        with patch.object(runner, 'now', return_value=NOW), patch.object(shadow.capture, 'now', return_value=NOW):
+            result = runner.run_once(registry, r.store, bundle, operation_id='seven', authority=auth,
+                                     sources=r.data.sources, enabled=True, **options)
+        self.assertEqual(result['capture_state'], 'PAYLOAD_DURABLE_PRE_KICKOFF')
+        with private_store(r.store) as store:
+            candidate = store.get(shadow.capture.CANDIDATE)
+            receipt = store.get(shadow.capture.RECEIPT)
+        self.assertEqual(len(candidate['computation']['forecasts']), 7)
+        f.instant = NOW + timedelta(hours=25,minutes=20)
+        f.rows = f.rows[:7]
+        mappings = {}
+        for row, forecast in zip(f.rows, candidate['computation']['forecasts']):
+            identity = forecast['identity']
+            row.update(startTime=identity['kickoff'],participant1Name=identity['home']['history_name'],
+                       participant2Name=identity['away']['history_name'])
+            mappings[str(identity['fixture_id'])] = row['fixtureId']
+            for m in row['bookmakerOdds']['fanduel']['markets'].values():
+                for outcome in m['outcomes'].values():
+                    outcome['players']['0']['changedAt'] = f.instant.isoformat()
+        claim = shadow.guard._name('eplprepclaim', {'competition':'E0','day':day.isoformat()})
+        with private_store(f.private) as store:
+            store.put(claim, dict(authorization_sha256='b'*64,claimed_at=NOW.isoformat()))
+            record = dict(authorization_sha256='b'*64, kind='FIXTURE_DISCOVERY', started_at=NOW.isoformat(),
+                          retrieved_at=NOW.isoformat(), payload_sha256=fingerprint(encoded(f.rows)),
+                          payload_base64=base64.b64encode(encoded(f.rows)).decode())
+            store.put(shadow.guard._name('eplprepresponse', {'claim':claim, 'kind':'FIXTURE_DISCOVERY'}),record)
+        f.auth.update(purpose=shadow.PREMATCH, selected_day=day.isoformat(), capture_dir=str(r.store),
+                      metadata_sha256=digest, discovery_sha256=fingerprint(encoded(record)),
+                      candidate_sha256=result['candidate_sha256'], receipt_sha256=fingerprint(encoded(receipt)),
+                      bindings=mappings, issued_at=f.instant.isoformat(), quota_observed_at=f.instant.isoformat(),
+                      expires_at=(f.instant+timedelta(minutes=20)).isoformat(), quota_floor=1, quota_remaining=2)
+        for key, bad in [('metadata_day',day.isoformat()), ('bindings',{}), ('metadata_sha256','a'*64),
+                         ('quota_remaining',1), ('candidate_sha256','a'*64)]:
+            with self.subTest(key=key), patch.dict(f.auth,{key:bad}):
+                f.write_auth()
+                self.assertEqual(self.invoke()['status'], 'HOLD')
+        self.assertEqual(f.calls, [])
+        f.write_auth()
+        pre = self.invoke(check_only=True)
+        self.assertEqual(pre.get('fixtures'), 7, pre)
+        f.auth.update(issued_at=(NOW+timedelta(minutes=5)).isoformat(),
+                      expires_at=(f.instant+timedelta(minutes=5)).isoformat(),
+                      quota_observed_at=None, quota_remaining=None)
+        f.write_auth()
+        f.instant -= timedelta(hours=24)
+        self.assertEqual(self.invoke(check_only=True)['fixtures'], 7)
+        self.assertEqual(self.invoke()['reason'], 'NOT_DUE')
+        self.assertEqual(f.calls, [])
+        f.instant += timedelta(hours=24)
+        with patch('modelfc.pl_private_review.account_remaining', return_value=2) as quota:
+            result = self.invoke()
+            quota.assert_called_once()
+        self.assertEqual(result['status'], 'RECORDED', result)
+        with private_store(f.private) as store:
+            report = store.get(result['report'])
+        self.assertEqual(len(report['private_review']['fixtures']), 7)
+        self.assertFalse(report['publication_allowed'])
+        self.assertEqual(self.invoke()['stage'], 'CLAIM_CHECK')
+        self.assertEqual(f.calls, [(17,)])
