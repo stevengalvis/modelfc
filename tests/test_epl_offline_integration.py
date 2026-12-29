@@ -281,3 +281,222 @@ class EPLOfflineIntegrationTests(unittest.TestCase):
                     self.assertEqual(result['state'], 'BLOCKED')
                     self.assertFalse(result['forecasts'])
         self.assertEqual(list(self.root.iterdir()), [])
+
+    def _shadow_inputs(self, forecast, lines=pl_corner_odds.SHADOW_LINES):
+        e = forecast['identity']
+        row = saved_fixture(17, 'synthetic-odds-' + str(e['fixture_id']))
+        row.update(
+            participant1Name=e['home']['history_name'],
+            participant2Name=e['away']['history_name'],
+            startTime=e['kickoff'],
+        )
+        definitions = metadata()
+        markets = row['bookmakerOdds']['fanduel']['markets']
+        for mid in ('2', '3'):
+            for oid, outcome in markets[mid]['outcomes'].items():
+                for player in outcome['players'].values():
+                    player.update(changedAt=QUOTE_TIME.isoformat(),
+                                  priceAmerican='-111' if player['price'] < 2 else '+100')
+        next_mid = 20
+        for line in lines:
+            if line == 4.5:
+                continue
+            for base_idx, kind in ((1, 'teamtotals-corners-team1'), (2, 'teamtotals-corners-team2')):
+                mid = str(next_mid)
+                next_mid += 1
+                definitions.append({
+                    'marketId': int(mid),
+                    'marketName': f'Corners - Over Under {kind} {line}',
+                    'marketType': kind,
+                    'period': 'fulltime',
+                    'handicap': line,
+                    'sportId': 10,
+                    'playerProp': False,
+                    'outcomes': [
+                        {'outcomeId': int(mid) * 10, 'outcomeName': 'Over'},
+                        {'outcomeId': int(mid) * 10 + 1, 'outcomeName': 'Under'},
+                    ],
+                })
+                markets[mid] = {
+                    'marketActive': True,
+                    'staleOdds': False,
+                    'outcomes': {
+                        str(int(mid) * 10): {'players': {'0': {
+                            'active': True, 'staleOdds': False, 'price': 1.9,
+                            'priceAmerican': '-111', 'mainLine': False,
+                            'changedAt': QUOTE_TIME.isoformat(),
+                        }}},
+                        str(int(mid) * 10 + 1): {'players': {'0': {
+                            'active': True, 'staleOdds': False, 'price': 2.0,
+                            'priceAmerican': '+100', 'mainLine': False,
+                            'changedAt': QUOTE_TIME.isoformat(),
+                        }}},
+                    },
+                }
+        forecast_raw = encoded(forecast)
+        binding_raw = encoded(dict(
+            forecast_id=forecast['forecast_sha256'],
+            competition='E0',
+            source_fixture_id=str(e['fixture_id']),
+            quote_fixture_id='synthetic-odds-' + str(e['fixture_id']),
+            home=e['home']['history_name'],
+            away=e['away']['history_name'],
+            kickoff=e['kickoff'],
+            bookmaker='fanduel',
+        ))
+        return forecast_raw, binding_raw, row, definitions
+
+    def test_corner_shadow_comparison_both_teams_lines_and_numerics(self):
+        corners, _ = self.prepare()
+        corner = corners['forecasts'][0]
+        forecast_raw, binding_raw, row, definitions = self._shadow_inputs(corner)
+        quotes = saved([row], definitions)
+        before_state = (deepcopy(corner), forecast_raw, binding_raw, deepcopy(quotes))
+
+        for side in ('HOME', 'AWAY'):
+            team_name = corner['identity'][side.lower()]['history_name']
+            for line in (3.5, 4.5, 5.5, 6.5):
+                with self.subTest(team_side=side, line=line):
+                    kwargs = dict(
+                        forecast_sha256=fingerprint(forecast_raw),
+                        binding_raw=binding_raw,
+                        binding_sha256=fingerprint(binding_raw),
+                        team_side=side,
+                        line=line,
+                        as_of=QUOTE_TIME,
+                        enabled=True,
+                    )
+                    replay_raw = pl_corner_odds.consume(forecast_raw, quotes, **kwargs)
+                    replay = json.loads(replay_raw)
+                    shadow_raw = pl_corner_odds.compare_shadow(forecast_raw, quotes, **kwargs)
+                    shadow_raw_repeat = pl_corner_odds.compare_shadow(forecast_raw, quotes, **kwargs)
+                    self.assertEqual(shadow_raw, shadow_raw_repeat)
+                    shadow = json.loads(shadow_raw)
+                    self.assertEqual(encoded(shadow), shadow_raw)
+
+                    expected_comp_sha = fingerprint(
+                        encoded({k: v for k, v in shadow.items() if k != 'comparison_sha256'})
+                    )
+                    self.assertEqual(shadow['comparison_sha256'], expected_comp_sha)
+                    self.assertEqual(shadow['replay_sha256'], fingerprint(replay_raw))
+                    self.assertEqual(shadow['forecast_artifact_sha256'], fingerprint(forecast_raw))
+                    self.assertEqual(shadow['binding_sha256'], fingerprint(binding_raw))
+                    self.assertEqual(shadow['mode'], 'OFFLINE_SHADOW_COMPARISON')
+                    self.assertTrue(shadow['research_only'])
+                    self.assertFalse(shadow['prospective_capture'])
+                    self.assertFalse(shadow['live_activation'])
+                    self.assertFalse(shadow['genuine_data_validated'])
+                    self.assertFalse(shadow['publication'])
+                    self.assertIsNone(shadow['recommendation'])
+                    self.assertEqual(shadow['provider_requests'], 0)
+                    self.assertEqual(shadow['team_side'], side)
+                    self.assertEqual(shadow['team'], team_name)
+                    self.assertEqual(shadow['line'], line)
+                    self.assertEqual(shadow['as_of'], QUOTE_TIME.isoformat())
+                    self.assertEqual(shadow['bookmaker'], 'fanduel')
+                    self.assertEqual(shadow['fixture']['source_fixture_id'], str(corner['identity']['fixture_id']))
+                    self.assertEqual(shadow['fixture']['quote_fixture_id'], 'synthetic-odds-' + str(corner['identity']['fixture_id']))
+
+                    # Existing consume contract stays intact.
+                    self.assertEqual(replay['mode'], 'OFFLINE_REPLAY')
+                    self.assertNotIn('comparison_sha256', replay)
+
+                    # Numerical verification for both Over and Under sides.
+                    over_q = next(q for q in replay['quotes'] if q['outcome'].lower() == 'over')
+                    under_q = next(q for q in replay['quotes'] if q['outcome'].lower() == 'under')
+                    imp_over = 1.0 / over_q['decimal_odds']
+                    imp_under = 1.0 / under_q['decimal_odds']
+                    overround = imp_over + imp_under
+                    self.assertAlmostEqual(shadow['overround'], overround, places=12)
+
+                    nv_sum = 0.0
+                    for outcome_key, quote, imp in (('over', over_q, imp_over), ('under', under_q, imp_under)):
+                        entry = shadow['sides'][outcome_key]
+                        model_p = replay['probabilities'][outcome_key]
+                        price = quote['decimal_odds']
+                        no_vig_p = imp / overround
+                        nv_sum += no_vig_p
+                        self.assertAlmostEqual(entry['model_probability'], model_p, places=12)
+                        self.assertAlmostEqual(entry['decimal_odds'], price, places=12)
+                        self.assertAlmostEqual(entry['implied_probability'], imp, places=12)
+                        self.assertAlmostEqual(entry['no_vig_market_probability'], no_vig_p, places=12)
+                        self.assertAlmostEqual(entry['probability_difference'], model_p - imp, places=12)
+                        self.assertAlmostEqual(entry['no_vig_probability_difference'], model_p - no_vig_p, places=12)
+                        self.assertAlmostEqual(entry['hypothetical_unit_expected_return'], model_p * price, places=12)
+                        self.assertAlmostEqual(entry['hypothetical_unit_expected_profit'], model_p * price - 1.0, places=12)
+                    self.assertAlmostEqual(nv_sum, 1.0, places=12)
+
+        self.assertEqual((corner, forecast_raw, binding_raw, quotes), before_state)
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_corner_shadow_rejections_disabled_binding_stale_post_kickoff_and_pairs(self):
+        corners, _ = self.prepare()
+        corner = corners['forecasts'][0]
+        forecast_raw, binding_raw, row, definitions = self._shadow_inputs(corner)
+        quotes = saved([row], definitions)
+        before_state = (deepcopy(corner), forecast_raw, binding_raw, deepcopy(quotes))
+        base_kwargs = dict(
+            forecast_sha256=fingerprint(forecast_raw),
+            binding_raw=binding_raw,
+            binding_sha256=fingerprint(binding_raw),
+            team_side='HOME',
+            line=4.5,
+            as_of=QUOTE_TIME,
+            enabled=True,
+        )
+
+        # Disabled by default.
+        with self.assertRaisesRegex(ValueError, 'OPT_IN_REQUIRED'):
+            pl_corner_odds.compare_shadow(
+                forecast_raw, quotes, **{k: v for k, v in base_kwargs.items() if k != 'enabled'}
+            )
+        # Unsupported lines and sides.
+        for bad_line in (2.5, 4, 7.5, True, float('nan')):
+            with self.subTest(bad_line=bad_line), self.assertRaises(ValueError):
+                pl_corner_odds.compare_shadow(forecast_raw, quotes, **{**base_kwargs, 'line': bad_line})
+        for bad_side in ('MATCH', 'FIRST_HALF'):
+            with self.subTest(bad_side=bad_side), self.assertRaises(ValueError):
+                pl_corner_odds.compare_shadow(forecast_raw, quotes, **{**base_kwargs, 'team_side': bad_side})
+
+        # Mismatched binding and pin.
+        with self.assertRaises(ValueError):
+            pl_corner_odds.compare_shadow(forecast_raw, quotes, **{**base_kwargs, 'binding_sha256': '0' * 64})
+        for field in ('quote_fixture_id', 'source_fixture_id', 'home', 'away', 'bookmaker'):
+            bad_binding = json.loads(binding_raw)
+            bad_binding[field] = 'mismatched'
+            bad_b_raw = encoded(bad_binding)
+            with self.subTest(bad_binding=field), self.assertRaises(ValueError):
+                pl_corner_odds.compare_shadow(
+                    forecast_raw, quotes,
+                    **{**base_kwargs, 'binding_raw': bad_b_raw, 'binding_sha256': fingerprint(bad_b_raw)},
+                )
+
+        # Stale retrieval fails, while an unchanged price in a current retrieval passes.
+        with self.assertRaises(ValueError):
+            pl_corner_odds.compare_shadow(
+                forecast_raw, quotes, **{**base_kwargs, 'as_of': QUOTE_TIME + timedelta(minutes=16)}
+            )
+        stale_row = deepcopy(row)
+        stale_row['bookmakerOdds']['fanduel']['markets']['2']['outcomes']['20']['players']['0']['changedAt'] = (
+            QUOTE_TIME - timedelta(minutes=16)
+        ).isoformat()
+        self.assertTrue(pl_corner_odds.compare_shadow(forecast_raw, saved([stale_row], definitions), **base_kwargs))
+
+        # Post-kickoff observation.
+        kickoff = pl_corner_odds.timestamp(corner['identity']['kickoff'])
+        for as_of in (kickoff, kickoff + timedelta(seconds=1)):
+            with self.subTest(post_kickoff=as_of), self.assertRaises(ValueError):
+                pl_corner_odds.compare_shadow(forecast_raw, quotes, **{**base_kwargs, 'as_of': as_of})
+
+        # Incomplete pair (missing Under) and invalid decimal price.
+        incomplete_row = deepcopy(row)
+        incomplete_row['bookmakerOdds']['fanduel']['markets']['2']['outcomes'].pop('21')
+        with self.assertRaises(ValueError):
+            pl_corner_odds.compare_shadow(forecast_raw, saved([incomplete_row], definitions), **base_kwargs)
+        bad_price_row = deepcopy(row)
+        bad_price_row['bookmakerOdds']['fanduel']['markets']['2']['outcomes']['20']['players']['0']['price'] = 1.0
+        with self.assertRaises(ValueError):
+            pl_corner_odds.compare_shadow(forecast_raw, saved([bad_price_row], definitions), **base_kwargs)
+
+        self.assertEqual((corner, forecast_raw, binding_raw, quotes), before_state)
+        self.assertEqual(list(self.root.iterdir()), [])

@@ -48,8 +48,8 @@ artifact and independently recomputing every pin is not proof of authenticity.
 Only full-time HOME or AWAY team-total pairs are supported. A requested whole or
 half line must be in 0..1000. Both outcomes must be available in one unambiguous
 market with matching metadata, player ID 0 and valid price pairs. Quote retrieval
-must be strictly after freeze and before kickoff; retrieval/change timestamps
-must be within 15 minutes at the explicit as-of. Wrong teams, league, kickoff,
+must be strictly after freeze and before kickoff; changes must not postdate retrieval. The snapshot
+must be within five minutes at the explicit as-of. Wrong teams, league, kickoff,
 binding, pins, future/stale/undated or partial quotes reject the consumption.
 Shared normalization and `corner_line_probabilities` perform parsing/calculation;
 integer push probabilities remain explicit. Match totals, first-half markets and

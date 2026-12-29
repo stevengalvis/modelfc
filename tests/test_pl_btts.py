@@ -143,14 +143,13 @@ class PLBttsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             consume(f, encoded([row]), encoded(metadata()), **opts)
 
-    def test_stale_bookmaker_timestamp_rejected(self):
+    def test_unchanged_bookmaker_timestamp_accepted(self):
         f = self.prepare()['forecasts'][0]
         row, opts = self.quotes(f)
         outcomes = row['bookmakerOdds']['fanduel']['markets']['5']['outcomes']
         for outcome in outcomes.values():
             outcome['players']['0']['bookmakerChangedAt'] = (NOW-timedelta(minutes=16)).isoformat()
-        with self.assertRaisesRegex(ValueError, 'QUOTE_STALE_OR_UNDATED'):
-            consume(f, encoded([row]), encoded(metadata()), **opts)
+        self.assertTrue(consume(f, encoded([row]), encoded(metadata()), **opts))
 
     def test_optin_and_frozen_inputs(self):
         self.assertEqual(prepare(None)['state'], 'DISABLED')

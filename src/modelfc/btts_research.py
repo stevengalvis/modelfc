@@ -17,6 +17,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, ValidationError, model_validator
 
+from modelfc import quote_freshness
 from modelfc.btts_market_data import (
     BOOKMAKERS, BttsFixture, BttsObservation, BttsSelection, Bookmaker, Digest,
     ResearchContract, Text, require_competition, timestamp,
@@ -30,7 +31,7 @@ from modelfc.ledger_storage import (
 
 MAX_RECORDS = 1000
 MAX_RECORD_BYTES = 32768
-DEFAULT_MAX_OBSERVATION_AGE_SECONDS = 300
+DEFAULT_MAX_OBSERVATION_AGE_SECONDS = quote_freshness.MAX_AGE_SECONDS
 
 
 def digest(value) -> str:

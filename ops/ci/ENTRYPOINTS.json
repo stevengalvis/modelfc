@@ -96,6 +96,12 @@
     "expiry": "2027-03-01"
   },
   {
+    "file": "src/modelfc/pl_shadow_once.py",
+    "reason": "docs/EPL_PRIVATE_SHADOW.md documents the opt-in preflight and single private observation command.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
     "file": "src/modelfc/predict.py",
     "reason": "README.md documents the standalone prediction command.",
     "owner": "stevengalvis",
@@ -116,6 +122,12 @@
   {
     "file": "src/modelfc/season_summary.py",
     "reason": "README.md documents the season summary command.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
+    "file": "src/modelfc/spain_italy_goal_settlement.py",
+    "reason": "docs/SPAIN_ITALY_GOAL_SETTLEMENT.md documents the operator invocation of settle() with independently pinned offline reports and results.",
     "owner": "stevengalvis",
     "expiry": "2027-03-01"
   },

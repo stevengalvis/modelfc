@@ -8,6 +8,7 @@ from datetime import timedelta
 from pathlib import Path
 import re
 
+from modelfc import quote_freshness
 from modelfc.acquisition_storage import encoded, fingerprint
 from modelfc.corner_analysis_store import _canonical_hash as digest
 from modelfc.history_coverage import timestamp
@@ -101,7 +102,7 @@ def attest_publication(state, record, at, lock):
     frozen, _ = _frozen(state, record['epl_evidence']['forecast_id'])
     until = min(timestamp(frozen['data']['qualification']['expires_at']),
                 timestamp(record['offer']['kickoff_utc']),
-                timestamp(record['offer']['retrieved_at_utc']) + timedelta(minutes=15))
+                timestamp(record['offer']['retrieved_at_utc']) + quote_freshness.MAX_AGE)
     put(state, 'publication', dict(publication_id=record['publication_id'], publication_hash=record['record_hash'],
         epl_evidence=record['epl_evidence'], verified_at=at.isoformat(), valid_until=until.isoformat()), lock)
 
@@ -140,6 +141,7 @@ def read_result(state, record, at):
     certificates = [r['data'] for r in rows if r['kind'] == 'publication'
                     and r['data']['publication_hash'] == record['record_hash']]
     require(len(certificates) == 1)
+    # Historical certificates retain their original maximum. New issuance is capped above.
     c = certificates[0]; o = record['offer']
     require(c['publication_id'] == record['publication_id'] and c['epl_evidence'] == record['epl_evidence']
             and timestamp(record['published_at_utc']) <= timestamp(c['verified_at']) < timestamp(c['valid_until'])

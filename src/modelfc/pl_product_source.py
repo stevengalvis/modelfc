@@ -4,11 +4,12 @@ No provider client, scheduler, HTTP writer or automatic activation. An operator'
 trusted allowlist must identify independently reviewed qualification contracts.
 Existing replay artifacts cannot be imported as prospective source records.
 """
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
 
+from modelfc import quote_freshness
 from modelfc.acquisition_storage import encoded, fingerprint
 from modelfc import pl_btts, pl_corner_capture, pl_corner_odds, published_btts
 from modelfc.goal_totals import GoalAggregates
@@ -268,7 +269,7 @@ def validate_publication(state, record):
     _approval(encoded(f['data']['qualification']),(e['qualification_sha256'],),timestamp(record['published_at_utc']))
     require(o['kind']=='observation' and o['data']['forecast_id']==e['forecast_id'])
     published=timestamp(record['published_at_utc']); checked=timestamp(record['offer']['availability_checked_at_utc'])
-    require(checked <= published and published-timestamp(record['offer']['retrieved_at_utc']) <= timedelta(minutes=15),
+    require(checked <= published and quote_freshness.fresh(timestamp(record['offer']['retrieved_at_utc']), published),
             'EPL_PUBLICATION_STALE')
     matches=list(_offers(state,o,checked))
     # Publication may sample the clock after selection; keep its actual quote age.
@@ -285,8 +286,9 @@ def validate_publication(state, record):
 
 
 def publication_window(state, record, at):
-    """Recheck approval and the original quote/change deadlines at atomic link."""
+    """Recheck approval and the original retrieval deadline at atomic link."""
     observation=_get(state,record['epl_evidence']['observation_id'])
+    require(at < timestamp(record['offer']['retrieved_at_utc']) + quote_freshness.MAX_AGE, 'EPL_PUBLICATION_WINDOW_CLOSED')
     require(any(e==record['epl_evidence'] for _,_,e in _offers(state,observation,at)),
             'EPL_PUBLICATION_WINDOW_CLOSED')
 

@@ -7,6 +7,10 @@ POLICY = "independent-value-strategies-v1"
 DIRECTORY = "strategy-picks"
 ACTIVATIONS = "strategy-policies"
 STAKE_DOLLARS = 2
+# A single prediction can fan out into dozens of target lines.
+MAX_TARGET_ENTRIES = 40_000
+MAX_OTHER_ENTRIES = 10_000
+CAPACITY_ERROR = "STRATEGY_EVIDENCE_CAPACITY_EXCEEDED"
 
 
 def publication_identity(offer, strategy):
@@ -57,10 +61,16 @@ def effective_time(state, now):
 
 def _source_budget(state):
     """Fail explicitly at a bounded evidence budget; never truncate evidence silently."""
-    import os
-    roots = ("predictions", "prediction-targets", "opportunities", "market-observations",
+    roots = ("predictions", "opportunities", "market-observations",
              "analysis-outcomes", "btts-research", "btts-outcomes", "research-predictions")
-    stack = [Path(state)/name for name in roots if (Path(state)/name).exists()]
+    state = Path(state)
+    _check_entries([state / "prediction-targets"], MAX_TARGET_ENTRIES)
+    _check_entries([state / name for name in roots], MAX_OTHER_ENTRIES)
+
+
+def _check_entries(stack, limit):
+    import os
+    stack = [path for path in stack if path.is_symlink() or path.exists()]
     count = 0
     while stack:
         directory = stack.pop()
@@ -69,14 +79,14 @@ def _source_budget(state):
         with os.scandir(directory) as entries:
             for entry in entries:
                 count += 1
-                if count > 10000:
-                    raise LedgerError("STRATEGY_EVIDENCE_CAPACITY_EXCEEDED")
+                if count > limit:
+                    raise LedgerError(CAPACITY_ERROR)
                 if entry.is_symlink():
                     raise LedgerError("INVALID_STRATEGY_EVIDENCE")
                 if entry.is_dir(follow_symlinks=False):
                     stack.append(Path(entry.path))
                 elif entry.name.endswith(".json") and entry.stat(follow_symlinks=False).st_size > 1_000_000:
-                    raise LedgerError("STRATEGY_EVIDENCE_CAPACITY_EXCEEDED")
+                    raise LedgerError(CAPACITY_ERROR)
 
 
 def publish_locked(state_dir, *, include_btts=True, diagnostics=None, epl_approved_contracts=(), epl_only=False):
