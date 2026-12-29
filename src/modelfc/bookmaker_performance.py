@@ -1,11 +1,15 @@
 """Private aggregate comparisons for validated, frozen picks only."""
 from collections import defaultdict
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 import math
 
 from modelfc import pick_strategies, published_recommendations as pub
 from modelfc.corner_markets import american_odds_terms
 from modelfc.ledger_storage import LedgerError
+
+
+# Fixed before the first eligible publication. Never roll this forward on deployment.
+TRIAL_START = datetime(2026, 12, 30, tzinfo=timezone.utc)
 
 
 def _prob(value):
@@ -61,8 +65,32 @@ def _later(row, now, cache, state):
     if not pub._time(row["published_at_utc"]) < at < kickoff:
         return None
     fair = _prob(later["no_vig_market_probability"])
-    return ((1 + american_odds_terms(offer["american_odds"])[0]) * fair - 1,
-            (kickoff - at).total_seconds())
+    entry = _prob(offer["no_vig_market_probability"])
+    decimal = 1 + american_odds_terms(offer["american_odds"])[0]
+    return decimal * fair - 1, (kickoff - at).total_seconds(), fair - entry, decimal * entry - 1
+
+
+def _selection_probability(offer):
+    return _prob(offer["model_probability"] if offer["market_type"] == "BTTS"
+                 else offer["decisive_model_probability"])
+
+
+def _price_diagnostics(matched):
+    def describe(values):
+        return dict(pairs=len(values),
+                    mean_fair_change_pp=100 * math.fsum(v[2] for v in values)/len(values) if values else None,
+                    mean_entry_proxy=math.fsum(v[3] for v in values)/len(values) if values else None,
+                    mean_later_proxy=math.fsum(v[0] for v in values)/len(values) if values else None)
+    return dict(all_matched=describe(matched),
+                final_hour=describe([v for v in matched if v[1] <= 3600]),
+                earlier=describe([v for v in matched if v[1] > 3600]))
+
+
+def _calibration(pairs):
+    if not pairs:
+        return None
+    model, book, actual = (math.fsum(values)/len(pairs) for values in zip(*pairs))
+    return dict(model=model, bookmaker=book, observed=actual, overprediction_pp=100*(model-actual))
 
 
 def _group(rows, now, cache, state):
@@ -74,8 +102,7 @@ def _group(rows, now, cache, state):
     bands = defaultdict(list)
     for row in rows:
         offer = row["offer"]
-        p = _prob(offer["model_probability"] if offer["market_type"] == "BTTS"
-                  else offer["decisive_model_probability"])
+        p = _selection_probability(offer)
         q = _prob(offer["no_vig_market_probability"])
         if row["result"] in ("WIN", "LOSS"):
             pairs.append((p, q, int(row["result"] == "WIN")))
@@ -90,20 +117,41 @@ def _group(rows, now, cache, state):
             continue
         if movement is not None:
             later.append(movement)
-    result.update(scored=len(pairs), scores=_scores(pairs),
+    result.update(scored=len(pairs), scores=_scores(pairs), calibration=_calibration(pairs),
+                  movement_detail=None if failed else _price_diagnostics(later),
                   by_model_probability={name: {k: v for k, v in pub._summary(items).items()
                                                if k in ("picks", "settled", "win_rate", "roi")}
                                         for name, items in sorted(bands.items())},
                   later_pairs=None if failed else len(later),
                   later_status="READ_FAILED" if failed else "OBSERVED" if later else "NO_COMPARABLE_PAIR",
-                  mean_clv_proxy=math.fsum(x for x, _ in later)/len(later) if later else None,
-                  mean_seconds_before_kickoff=math.fsum(t for _, t in later)/len(later) if later else None)
+                  mean_clv_proxy=math.fsum(v[0] for v in later)/len(later) if later else None,
+                  mean_seconds_before_kickoff=math.fsum(v[1] for v in later)/len(later) if later else None)
     return result
+
+
+def _trial(rows, now, cache, state):
+    # Filter immutable first picks, never replace skipped offers with a runner-up.
+    cohorts = defaultdict(list)
+    for row in rows:
+        offer = row["offer"]
+        if (offer["competition"] != "E1" or
+                not TRIAL_START <= pub._time(row["published_at_utc"]) <= now):
+            continue
+        market, strategy = offer["market_type"], row["strategy"]
+        cohorts[market, strategy].append(row)
+        if strategy == "best_value" and .5 <= _selection_probability(offer) < .65:
+            cohorts[market, "best_value_50_to_below_65"].append(row)
+    return [dict(competition="E1", market=market, strategy=strategy,
+                 **_group(cohorts[market, strategy], now, cache, state))
+            for market in ("TEAM_TOTAL", "BTTS")
+            for strategy in ("best_value", "higher_probability", "best_value_50_to_below_65")]
 
 
 def read(state):
     now = pub._now()
     groups, unavailable, cache = [], [], {}
+    trial = dict(start_utc=TRIAL_START.isoformat(), status="READ_FAILED", groups=[],
+                 rule="E1 first picks by publication time. Subset of Best Value, decisive p in [0.50,0.65). Overlapping arms.")
     for label, directory in (("published", pub.DIRECTORY), ("strategy", pick_strategies.DIRECTORY)):
         try:
             def bounded(records):
@@ -119,13 +167,18 @@ def read(state):
                 subsets[o["competition"], o["market_type"], row.get("strategy", label)].append(row)
             batch = [dict(competition=c, market=m, strategy=s, **_group(items, now, cache, state))
                      for (c, m, s), items in sorted(subsets.items())]
+            if label == "strategy":
+                trial_groups = _trial(rows, now, cache, state)
+                status = "SCHEDULED" if now < TRIAL_START else "TRACKING" if any(
+                    item["picks"] for item in trial_groups) else "NO_PICKS"
+                trial.update(status=status, groups=trial_groups)
             groups.extend(batch)
             if not batch:
                 unavailable.append([label, "NO_PICKS"])
         except Exception as exc:
             capacity = isinstance(exc, LedgerError) and str(exc) == pick_strategies.CAPACITY_ERROR
             unavailable.append([label, pick_strategies.CAPACITY_ERROR if capacity else "READ_FAILED"])
-    return dict(as_of=now.isoformat(), groups=groups, unavailable=unavailable,
+    return dict(as_of=now.isoformat(), groups=groups, unavailable=unavailable, prospective_trial=trial,
                 scope="Validated picks only. Published and independent strategies overlap. Never sum across groups.",
                 scoring="Same decisive picks vs no-vig book. Positive improvement favors model. Simulated one-unit ROI includes pushes.",
                 movement="Later saved same-book pre-match pair, possibly old, conditional on no push. No confirmed close. Entry decimal from American odds times later fair probability minus one. E0 unsupported.")
