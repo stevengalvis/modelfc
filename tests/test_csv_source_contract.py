@@ -40,9 +40,9 @@ class SourceContractTests(unittest.TestCase):
             self.assertEqual(metadata['headers'], {'Date': headers['Date']})
             self.assertLessEqual(metadata['requested_at_utc'], metadata['retrieved_at_utc'])
 
-        # E0 uses the previously evidenced direct host; other leagues retain theirs.
-        for league in ('E0', 'SP1', 'I1', 'MLS'):
-            host = 'football-data.co.uk' if league == 'E0' else 'www.football-data.co.uk'
+        # Direct CSV routing is independent of the E1-only settlement receipt.
+        for league, host in (('E0', 'football-data.co.uk'), ('SP1', 'football-data.co.uk'),
+                             ('I1', 'football-data.co.uk'), ('MLS', 'www.football-data.co.uk')):
             url = f'https://{host}/mmz4281/2627/{league}.csv'
             payload = RAW.replace(b'E1,', (league + ',').encode())
             response = addinfourl(BytesIO(payload), Message(), url, 200)
@@ -61,11 +61,13 @@ class SourceContractTests(unittest.TestCase):
                 self.assertFalse((state / 'result-evidence').exists())
 
     def test_redirects_never_issue_second_get_or_mint_provenance(self):
-        for source_url in (URL, URL.replace('E1.csv', 'E0.csv')):
+        for league in ('E1', 'E0', 'SP1', 'I1'):
+            source_url = URL.replace('E1.csv', f'{league}.csv')
             for code in (301, 302, 303, 307, 308):
-                for destination in (LEGACY, 'https://football-data.co.uk/challenge',
-                                    'https://unrelated.invalid/E1.csv'):
-                    with self.subTest(code=code, destination=destination):
+                for destination in (LEGACY.replace('E1.csv', f'{league}.csv'),
+                                    'https://football-data.co.uk/challenge',
+                                    f'https://unrelated.invalid/{league}.csv'):
+                    with self.subTest(league=league, code=code, destination=destination):
                         calls = []; metadata = {}
                         def response(handler, request):
                             calls.append((request.get_method(), request.full_url))

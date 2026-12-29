@@ -182,8 +182,8 @@ def refresh_league(config: CornerDataConfig, league: str, today: date, state: Pa
                    *, validator_read_user: str | None = None, public_history_read_user: str | None = None, retain_result_evidence: bool = False) -> dict:
     season = current_season(today)
     target = config.directory / f"{league}_{season}.csv"
-    # E1 published link (ZEN-38); E0 direct captures verified 2026-10-23 (ZEN-55).
-    host = "football-data.co.uk" if league in ("E1", "E0") else "www.football-data.co.uk"
+    # SP1 and I1 join E1 and E0 on the direct host to avoid www redirects (ZEN-58).
+    host = "football-data.co.uk" if league in ("E1", "E0", "SP1", "I1") else "www.football-data.co.uk"
     url = f"https://{host}/mmz4281/{season}/{league}.csv"
     acquisition = {} if retain_result_evidence and league == "E1" else None
     try:

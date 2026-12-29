@@ -284,7 +284,7 @@ urllib.request.build_opener=lambda *handlers: type('SavedOpener',(),{'open':stat
         requests=Path(str(payload_path)+'.requests')
         self.assertEqual(requests.read_text().splitlines(),[
             'https://football-data.co.uk/mmz4281/2627/E1.csv',
-            'https://www.football-data.co.uk/mmz4281/2627/SP1.csv'])
+            'https://football-data.co.uk/mmz4281/2627/SP1.csv'])
         self.assertIn('OnFailure=modelfc-research-settlement.service', Path('deploy/modelfc-corner-refresh.service.d/research-settlement.conf').read_text())
         report_path=self.refresh_state/'status.json'; saved_report=report_path.read_bytes()
         self.assertFalse(json.loads(saved_report)['results'][0]['stale'])
