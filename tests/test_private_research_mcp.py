@@ -40,7 +40,7 @@ class PrivateResearchMcpTests(unittest.IsolatedAsyncioTestCase):
             listed = await client.list_tools()
         self.assertEqual([t.name for t in listed.tools], [
             'create_research_snapshot', 'research_summary', 'segment_comparison', 'inspect_fixture',
-            'model_performance', 'current_corner_value'])
+            'bookmaker_performance', 'model_performance', 'current_corner_value'])
         for tool in listed.tools:
             self.assertTrue(tool.description)
             self.assertEqual(tool.input_schema['additionalProperties'], False)
@@ -56,6 +56,14 @@ class PrivateResearchMcpTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(listed.tools[-1].input_schema['properties'], {})
         for tool in listed.tools[1:4]:
             self.assertEqual(tool.input_schema['properties']['snapshot_id']['maxLength'], 32)
+
+    async def test_bookmaker_performance(self):
+        async with Client(adapter.build_server(self.state)) as client:
+            result = await client.call_tool('bookmaker_performance')
+            self.assertFalse(result.is_error)
+            self.assertEqual(json.loads(result.content[0].text)['groups'], [])
+            invalid = await client.call_tool('bookmaker_performance', {'path': '/secret'})
+            self.assertTrue(invalid.is_error)
 
     async def test_model_performance(self):
         async with Client(adapter.build_server(self.state)) as client:
@@ -361,7 +369,7 @@ class PrivateResearchMcpTests(unittest.IsolatedAsyncioTestCase):
                                            args=['-m', 'modelfc.private_research_mcp'], env=environment)
             for mode in ('auto', 'legacy'):
                 async with Client(params, mode=mode) as client:
-                    self.assertEqual(len((await client.list_tools()).tools), 6)
+                    self.assertEqual(len((await client.list_tools()).tools), 7)
                     result = await client.call_tool('create_research_snapshot', {})
                     self.assertFalse(result.is_error)
                     self.assertEqual(json.loads(result.content[0].text)['coverage']['predictions_included'], 0)
