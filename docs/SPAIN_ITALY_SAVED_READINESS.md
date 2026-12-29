@@ -16,14 +16,15 @@ boundary, not a newly qualified shared consumer.
 Registration ownership is limited to the SP1/I1 opt-in and its enrichment helper.
 EPL consumer registration and MLS registration are separate coordinated work;
 their rows are not enriched here. `goal_totals.readiness` is unchanged and does
-not opt in automatically. This follow-up enables the wrapper's existing totals
-evidence gates for SP1/I1 only, not a totals model consumer or priced forecast.
+not opt in automatically. The readiness wrapper checks the existing totals evidence gates for SP1/I1;
+it does not execute or qualify the separate goals consumers.
 
-This is a supplied **normalized saved input schema**, not a parser for a native
-provider response. A later source-specific normalization must be reviewed against
-the retained original response. No provider IDs, mappings, entitlement or genuine
-coverage are supplied by this implementation. No network or production writes,
-models, collectors or runtime activation are added. All new fixtures are synthetic.
+This is the supplied **normalized saved input schema**, not itself a native
+provider parser. The separate [saved football-data.org normalizer](FOOTBALL_DATA_ORG_SP1_I1_SAVED.md)
+now converts the original pinned season response into this schema. Its output
+still needs independently reviewed original bytes, receipt and mapping; synthetic
+tests do not establish genuine coverage, provider entitlement or live acceptance.
+These offline gates do not perform network requests, production writes or activation.
 
 ## Explicit input contract
 
@@ -73,6 +74,9 @@ promote evidence to genuine acceptance. `normalization_authenticated` is false.
 The calendar has the existing six-hour freshness bound. Unknown provenance stays
 UNKNOWN. Earlier unresolved fixtures block the calendar, including postponed or
 cancelled fixtures; absence is never automatically reported as a verified empty day.
+The explicitly reviewed SP1 cancellation quarantine preserves fixture 564698 as
+CANCELLED with null goals and excludes it from played history. It does not resolve
+a prior cancellation or waive the gate.
 
 ## Reuse and independent market gates
 
@@ -90,13 +94,27 @@ gap code. This reconciliation is a consistency check, not sufficient training
 history or prospective forecasting acceptance.
 
 Saved quotes use the existing shared normalized snapshot and pin/freshness gates.
-Quote counts are inventory only: no calendar-provider fixture ID is equated with
-an OddsPapi fixture ID, no cross-provider quote binding or model consumer is
-qualified. Every market remains `input_state=UNSUPPORTED`, `validated=false`,
-`live=false` until explicit consumers and authentic acceptance exist.
+Quote counts in this readiness report are inventory only: no calendar-provider
+fixture ID is equated with an OddsPapi fixture ID. The report remains unqualified
+(`input_state=UNSUPPORTED`, `validated=false`, `live=false`); passing structural gates
+alone does not establish a qualified or live market.
 
-Next acceptance needs genuine retained calendar bytes/receipts, reviewed complete
-season roster and provider IDs, demonstrated faithful normalization, pinned
-Football-Data history and independently reviewed fixture/quote bindings. Do not
-acquire anything to satisfy this offline task. Shared-contract/MLS changes require
-coordination; this slice adds only its own module, tests and documentation.
+## Separate offline goals consumers
+
+The [unpriced goals consumer](SPAIN_ITALY_GOALS_CONSUMER.md) can freeze BTTS and
+full-time match-total probabilities from independently reviewed native calendar,
+mapping and current-season history inputs for a pre-kickoff fixture. The
+[saved-price goals consumer](SPAIN_ITALY_PRICED_GOALS.md) reconstructs that exact
+retained forecast and matches independently reviewed, pinned FanDuel BTTS and
+match-total quote pairs using a separate cross-provider fixture binding. Neither
+consumer refits a saved forecast, promotes the readiness report, activates
+collection, recommends a selection or establishes market qualification.
+
+Next acceptance needs genuine fresh calendar bytes/receipts, reviewed complete
+season roster and provider IDs, faithful normalization, pinned Football-Data
+history with original receipts, sufficient model history, and independently
+reviewed fixture/quote bindings with original pre-kickoff quote evidence. A
+missing or unresolved input remains a hold; a successful synthetic forecast or
+price join does not clear it. Corner qualification, prospective acceptance and
+any live activation are separate reviewed work. Do not acquire data to satisfy
+this offline documentation or infer missing provenance.
