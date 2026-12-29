@@ -129,8 +129,7 @@ class SpainItalyTeamGoalsTests(unittest.TestCase):
 
     def test_reject_stale_future_or_blocked_pair(self):
         saved = self.options['saved']
-        for changes in (dict(changedAt=(NOW - timedelta(minutes=16)).isoformat()),
-                        dict(changedAt=NOW.isoformat()), dict(active=False),
+        for changes in (dict(changedAt=NOW.isoformat()), dict(active=False), dict(staleOdds=True),
                         dict(priceAmerican='+1000')):
             def change(rows, definitions):
                 rows[0]['bookmakerOdds']['fanduel']['markets']['7']['outcomes']['71']['players']['0'].update(changes)
@@ -138,10 +137,15 @@ class SpainItalyTeamGoalsTests(unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 consume(self.options, saved=mutate(saved, change))
 
-        # A fresh receipt cannot extend the lifetime of an older price.
+        # A change timestamp records provenance. Retrieval determines freshness.
         def older_quote(rows, definitions):
             rows[0]['bookmakerOdds']['fanduel']['markets']['7']['outcomes']['71']['players']['0'].update(
-                changedAt=(RECEIPT - timedelta(minutes=15)).isoformat())
+                changedAt=(RECEIPT - timedelta(minutes=16)).isoformat())
 
-        with self.assertRaisesRegex(ValueError, 'QUOTES_STALE'):
-            consume(self.options, saved=mutate(saved, older_quote))
+        for code in ('SP1', 'I1'):
+            options = inputs(code)
+            old = mutate(options['saved'], older_quote)
+            result = consume(options, saved=old, now=RECEIPT + timedelta(seconds=300))
+            self.assertEqual(result['fixture']['competition'], code)
+            with self.assertRaisesRegex(ValueError, 'QUOTES_STALE'):
+                consume(options, saved=old, now=RECEIPT + timedelta(seconds=301))

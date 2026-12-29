@@ -1,0 +1,170 @@
+"""Read-only, aggregate model quality. No raw offers, tokens, names or file paths."""
+from datetime import datetime, timezone
+import math
+import os
+import re
+from pathlib import Path
+
+from modelfc import research_performance as performance
+from modelfc.acquisition_storage import directory, encoded, fingerprint, read_file
+from modelfc.history_coverage import timestamp
+from modelfc.providers.oddspapi_saved_response import _json
+
+LIMIT = 1024 * 1024
+VERSION = 'epl-corner-quality-v1'
+
+
+def require(ok):
+    if not ok:
+        raise ValueError('INVALID_PERFORMANCE_EVIDENCE')
+
+
+def project_epl(registry, authority):
+    """Trusted operator only. Return bytes for independent review outside the MCP."""
+    from modelfc import pl_corner_research_runner as runner
+    from modelfc.pl_product_source import _result_source
+
+    with runner._registry(registry, authority) as store:
+        records = runner._inventory(store)
+        now = datetime.now(timezone.utc)
+        rows = []
+        consumed = set()
+        for key, intent in records.items():
+            if not key.startswith('intent-'):
+                continue
+            op = intent['operation_id']
+            done_key = runner._name('done', op)
+            require(key == runner._name('intent', op) and done_key in records)
+            consumed.update((key, done_key))
+            require(intent['request_sha256'] == fingerprint(encoded(intent['request'])))
+            next_day = intent['request']['options'].get('next_day', False)
+            require(type(next_day) is bool)
+            done = records[done_key]
+            result = runner._capture_result(intent, done)
+            require(result['state'] == 'PAYLOAD_DURABLE_PRE_KICKOFF')
+            candidate = result['candidate']
+            require(timestamp(result['receipt']['payload_durability_observed_at']) <= now)
+            forecasts = candidate['computation']['forecasts']
+            require(len(forecasts) == len(intent['fixtures']))
+            for forecast in forecasts:
+                require(forecast.get('date_contract') == 'next-day-prior-observation-day-v1'
+                        if next_day else 'date_contract' not in forecast)
+                identity = forecast['identity']
+                fid = str(identity['fixture_id'])
+                fixture, = [f for f in intent['fixtures'] if f['provider_fixture_id'] == fid]
+                require(fixture['competition'] == identity['competition'] == 'E0'
+                        and timestamp(fixture['kickoff_utc']) == timestamp(identity['kickoff'])
+                        and all(fixture[s+'_team'] == identity[s]['history_name'] for s in ('home','away')))
+                events = runner._chain(records, op, fid)
+                for event in events:
+                    name = runner._name('event', event['event_sha256'])
+                    require(records.get(name) == event and name not in consumed)
+                    consumed.add(name)
+                    t = event['transition']
+                    require(t['fixture'] == fixture and t['operation_id'] == op
+                            and t['candidate_sha256'] == done['candidate_sha256']
+                            and timestamp(event['recorded_at']) <= now)
+                actual = None
+                if events and events[-1]['state'] == 'FINAL':
+                    tip = events[-1]
+                    require(tip['transition']['kind'] == 'result' and not any(
+                        e['state'] in ('RESCHEDULED','POSTPONED','CANCELED','HELD_STATUS_CONFLICT') for e in events))
+                    evidence = _result_source(encoded(tip['evidence']), tip['transition']['source_sha256'],
+                                              fixture, timestamp(tip['recorded_at']))
+                    actual = [evidence[s+'_corners'] for s in ('home','away')]
+                    require(all(type(n) is int for n in actual))
+                pairs = [p for p in candidate['paired_probabilities'] if str(p['fixture_id']) == fid]
+                probs = []
+                for side in ('home', 'away'):
+                    for line in (3.5,4.5,5.5,6.5):
+                        p, = [p for p in pairs if p['venue'] == side and p['line'] == line]
+                        probs.append(p['model_over'])
+                require(len(pairs) == 8)
+                rows.append(dict(id=fid, kickoff=fixture['kickoff_utc'], actual=actual,
+                                 expected=[forecast['prediction'][s]['expected_corners'] for s in ('home','away')],
+                                 probabilities=probs, next_day=next_day))
+        require(consumed == set(records))
+        data = dict(version=VERSION, generated_at=now.isoformat(), rows=sorted(rows,key=lambda r:r['id']))
+        raw = encoded(dict(data=data, sha256=fingerprint(encoded(data))))
+        _epl(raw, now)
+        return raw
+
+
+def _epl(raw, now):
+    envelope = _json(raw)
+    data = envelope['data']
+    require(len(raw) <= LIMIT and encoded(envelope) == raw and set(envelope) == {'data','sha256'}
+            and fingerprint(encoded(data)) == envelope['sha256']
+            and set(data) == {'version','generated_at','rows'} and data['version'] == VERSION
+            and timestamp(data['generated_at']) <= now and type(data['rows']) is list)
+    rows = []
+    seen = set()
+    for item in data['rows']:
+        require(set(item) == {'id','kickoff','actual','expected','probabilities','next_day'}
+                and re.fullmatch('[1-9][0-9]{0,18}', item['id']) and item['id'] not in seen
+                and type(item['next_day']) is bool)
+        seen.add(item['id'])
+        kickoff = timestamp(item['kickoff'])
+        actual, expected, probs = (item[k] for k in ('actual','expected','probabilities'))
+        require(type(expected) is list and len(expected) == 2 and type(probs) is list and len(probs) == 8
+                and all(type(x) in (float,int) and math.isfinite(x) and 0 <= x <= 1000 for x in expected)
+                and all(type(p) in (float,int) and 0 <= p <= 1 for p in probs))
+        settled = actual is not None
+        if settled:
+            require(type(actual) is list and len(actual) == 2 and kickoff < timestamp(data['generated_at'])
+                    and all(type(x) is int and 0 <= x <= 1000 for x in actual))
+        targets = [dict(decisive_probability=p, result=None if not settled else
+                        'WIN' if actual[i//4] > 3.5+i%4 else 'LOSS') for i,p in enumerate(probs)]
+        rows.append(dict(selected_for_metrics=True, next_day=item['next_day'],
+                         status='SETTLED' if settled else 'UPCOMING' if kickoff > now else 'UNRESOLVED',
+                         expected_home_corners=expected[0], expected_away_corners=expected[1],
+                         probabilities=targets, result=dict(home_corners=actual[0], away_corners=actual[1]) if settled else None))
+    groups = []
+    for flag in (False, True):
+        subset = [r for r in rows if r['next_day'] is flag]
+        if subset:
+            groups.append(dict(performance._summary(subset,'CORNER'), competition='E0',
+                               cutoff='NEXT_DAY' if flag else 'SAME_DAY',
+                               probability_unit='team-over-at-four-half-lines', evidence='OPERATOR_PROJECTION',
+                               evidence_at=timestamp(data['generated_at']).isoformat()))
+    return groups
+
+
+def _projection():
+    fd = directory('/etc/modelfc')
+    try:
+        return read_file(fd, 'epl-model-quality.json', LIMIT, owner=0, mode=0o440)
+    finally:
+        os.close(fd)
+
+
+def read(state):
+    now = datetime.now(timezone.utc)
+    groups = []
+    missing = []
+    for market in ('CORNER', 'BTTS'):
+        try:
+            report = performance.read(state, competition='E1', market=market, as_of=now)
+            require(all(r['competition'] == 'E1' for r in report['forecasts']))
+            summary, = report['markets']
+            if summary['unique_fixtures']:
+                groups.append(dict(summary, competition='E1', evidence='VALIDATED_LEDGER',
+                                   cutoff='EARLIEST_SAVED_PER_FIXTURE'))
+            else:
+                missing.append(['E1',market,'NO_EVIDENCE'])
+        except Exception:
+            missing.append(['E1',market,'READ_FAILED'])
+    try:
+        if Path(state) != Path('/var/lib/modelfc/state'):
+            raise FileNotFoundError
+        epl = _epl(_projection(), now)
+        groups.extend(epl)
+        if not epl:
+            missing.append(['E0','CORNER','NO_EVIDENCE'])
+    except FileNotFoundError:
+        missing.append(['E0','CORNER','NOT_PROJECTED'])
+    except Exception:
+        missing.append(['E0','CORNER','READ_FAILED'])
+    return dict(as_of=now.isoformat(), groups=groups, unavailable=missing,
+                scope='E1 corners and BTTS, E0 private corners. Other leagues and markets unsupported.',
+                interpretation='Frozen forecasts only. Correlated lines are not independent matches. No return or profit estimate.')

@@ -6,6 +6,7 @@ import math
 import re
 from zoneinfo import ZoneInfo
 
+from modelfc import quote_freshness
 from modelfc.acquisition_planner import utc
 from modelfc.acquisition_storage import encoded, fingerprint
 from modelfc.btts_model import arithmetic_rates, BttsForecast, MIN_HISTORY
@@ -300,7 +301,7 @@ def consume(frozen, saved, *, binding_raw, binding_sha256, line, as_of):
     line = line_value(line); observed = utc(as_of)
     require(frozen.frozen_at < utc(saved.retrieved_at) <= observed < frozen.fixture.kickoff,
             'QUOTE_CHRONOLOGY_REJECTED')
-    require(observed-utc(saved.retrieved_at) <= timedelta(minutes=15), 'QUOTES_STALE')
+    require(quote_freshness.fresh(utc(saved.retrieved_at), observed), 'QUOTES_STALE')
     require(fingerprint(saved.payload) == saved.payload_sha256 and fingerprint(saved.metadata) == saved.metadata_sha256
             and fingerprint(binding_raw) == binding_sha256, 'QUOTE_PIN_REJECTED')
     binding = _json(binding_raw)
@@ -334,8 +335,7 @@ def consume(frozen, saved, *, binding_raw, binding_sha256, line, as_of):
         for value in (q.changed_at, q.bookmaker_changed_at):
             if value is not None:
                 changed = utc(datetime.fromisoformat(value.replace('Z', '+00:00')))
-                require(changed <= utc(saved.retrieved_at)
-                        and timedelta(0) <= observed-changed <= timedelta(minutes=15), 'QUOTES_STALE')
+                require(quote_freshness.valid_change(changed, utc(saved.retrieved_at)), 'QUOTES_STALE')
     over, under = probabilities(frozen.home_rate, frozen.away_rate, line)
     return {'state': 'RESEARCH_ONLY', 'forecast_id': frozen.record_id, 'line': line,
             'probabilities': {'over': over, 'under': under},

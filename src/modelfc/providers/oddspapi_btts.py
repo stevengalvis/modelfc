@@ -6,6 +6,7 @@ Yes/No outcomes. The legacy 'totals', handicap 0 shape remains supported.
 IDs are resolved from that supplied dictionary, never guessed downstream.
 """
 
+from modelfc import quote_freshness
 from modelfc.btts_market_data import (
     BOOKMAKERS, BookAvailability, BttsFixture, BttsObservation, BttsSelection,
     require_competition, timestamp, utc,
@@ -17,7 +18,7 @@ from modelfc.providers.oddspapi import (
 
 
 def normalize_btts(payload, metadata, fixture, *, competition, historical_names,
-                   retrieved_at, as_of, max_age_seconds=300) -> BttsObservation:
+                   retrieved_at, as_of, max_age_seconds=quote_freshness.MAX_AGE_SECONDS) -> BttsObservation:
     """Normalize one supplied response; preserve unknown coverage, with no older-price fallback."""
     require_competition(competition)
     try:

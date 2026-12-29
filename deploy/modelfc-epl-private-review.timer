@@ -1,0 +1,9 @@
+[Unit]
+Description=Single private EPL batch on 30 December 2026
+
+[Timer]
+OnCalendar=2026-12-30 18:50:00 UTC
+AccuracySec=1s
+RandomizedDelaySec=0
+Persistent=false
+Unit=modelfc-epl-private-review.service

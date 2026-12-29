@@ -24,6 +24,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from modelfc import quote_freshness
 from modelfc.corner_analysis import (
     MAX_MARKETS_PER_ANALYSIS, CornerMarketRequest, analyze_corner_markets,
 )
@@ -43,7 +44,7 @@ from modelfc.matches import UpcomingFixture
 
 BASE_URL = "https://api.oddspapi.io/v4"
 BOOKMAKERS = ("draftkings", "fanduel")
-MAX_QUOTE_AGE_SECONDS = 300
+MAX_QUOTE_AGE_SECONDS = quote_freshness.MAX_AGE_SECONDS
 USER_AGENT = "ModelFC/1.0 (OddsPapi integration)"
 FAMILIES = {
     "totals-corners": ("MATCH_TOTAL", None),

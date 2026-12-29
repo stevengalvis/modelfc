@@ -25,7 +25,7 @@ PYTHONPATH=src PYTHONDONTWRITEBYTECODE=1 python3 -m modelfc.spain_italy_priced_g
 This command reconstructs and verifies the retained immutable forecast, its
 record ID and shared model implementation hash. It does not refit or change
 its freeze timestamp. The quote receipt must be strictly after the freeze;
-receipt and quote-change timestamps must be no more than 15 minutes old at
+changes cannot postdate retrieval. The receipt must be at most five minutes old at
 the real clock time, before kickoff. The consumer requires a complete
 unambiguous BTTS pair and full-time match-total pair for the selected line.
 Inputs are bounded, and only explicit local files are read. The output

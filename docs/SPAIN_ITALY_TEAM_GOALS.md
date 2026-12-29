@@ -22,8 +22,9 @@ selection's `record_id`. Independently verify the fixture join, selection and
 evidence provenance before pinning the binding. Hashes establish byte integrity.
 
 The shared consumer enforces freeze-before-retrieval, pre-kickoff use, and
-the 15-minute freshness limit for receipt and quote timestamps against the
-wrapper's current UTC clock. It requires a usable paired Over/Under market
+a five-minute retrieval window against the current UTC clock. Changes may
+predate retrieval by any interval and must never be later than retrieval.
+The paired Over/Under market must be active and free of explicit stale flags
 for the exact team and line. Rejected evidence raises an exception. Successful
 results retain the original forecast ID, report pin, selection ID, quote
 receipt, quote timestamps, snapshot ID and evidence pins.

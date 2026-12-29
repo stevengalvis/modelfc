@@ -1,0 +1,28 @@
+[Unit]
+Description=Single private EPL pre-match review
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=modelfc-runtime
+Group=modelfc-runtime
+WorkingDirectory=/opt/REVIEWED_RELEASE
+ExecStartPre=/opt/REVIEWED_RELEASE/venv/bin/python -I -B -m modelfc.pl_shadow_once --authorization /etc/modelfc/epl-private-review.json --sha256 PLAN_SHA256 --check
+ExecStart=/opt/REVIEWED_RELEASE/venv/bin/python -I -B -m modelfc.pl_shadow_once --authorization /etc/modelfc/epl-private-review.json --sha256 PLAN_SHA256 --execute --systemd-credential
+LoadCredential=oddspapi.key:/etc/modelfc/credentials/oddspapi.key
+UMask=0077
+UnsetEnvironment=ODDSPAPI_API_KEY GITHUB_TOKEN GH_TOKEN SSH_AUTH_SOCK PYTHONPATH PYTHONHOME LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT
+StandardInput=null
+TimeoutStartSec=180s
+TimeoutStopSec=15s
+KillMode=control-group
+Restart=no
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=/var/lib/modelfc/state/prospective /var/lib/modelfc/state/provider-research
+InaccessiblePaths=-/etc/modelfc/credentials -/var/lib/modelfc-deploy -/etc/modelfc-validator
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=

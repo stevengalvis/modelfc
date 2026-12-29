@@ -63,6 +63,17 @@ _TOOLS = (
         inputSchema={"type": "object", "properties": {"snapshot_id": _ID, "prediction_id": _ID},
                      "required": ["snapshot_id", "prediction_id"], "additionalProperties": False},
         annotations=_READ),
+    Tool(name="bookmaker_performance", description=(
+        "Compare frozen picks to margin-free bookmaker probabilities by league, market and strategy. "
+        "Reports matched scores, hypothetical ROI, confidence bands and later price proxies without provider calls."),
+        inputSchema={"type": "object", "properties": {}, "additionalProperties": False},
+        annotations=_READ),
+    Tool(name="model_performance", description=(
+        "Read validated forecast accuracy by league and market, separate from snapshot experiments. "
+        "Includes settled, pending and upcoming counts, Brier score, log loss, calibration and corner errors. "
+        "No provider calls. Missing evidence is not zero performance."),
+        inputSchema={"type": "object", "properties": {}, "additionalProperties": False},
+        annotations=_READ),
     Tool(name="current_corner_value", description=(
         "Read up to three ranked current offers for upcoming E1 team-corner totals today in America/New_York."),
         inputSchema={"type": "object", "properties": {}, "additionalProperties": False},
@@ -73,6 +84,8 @@ _ARGUMENTS = {
     "research_summary": frozenset({"snapshot_id"}),
     "segment_comparison": frozenset({"snapshot_id", "segment"}),
     "inspect_fixture": frozenset({"snapshot_id", "prediction_id"}),
+    "bookmaker_performance": frozenset(),
+    "model_performance": frozenset(),
     "current_corner_value": frozenset(),
 }
 
@@ -82,6 +95,12 @@ def _execute(state: Path, name: str, arguments: dict[str, Any]) -> dict[str, Any
         raise research.ResearchError("UNSUPPORTED_RESEARCH_TOOL")
     if not isinstance(arguments, dict) or arguments.keys() != _ARGUMENTS[name]:
         raise research.ResearchError("INVALID_RESEARCH_ARGUMENTS")
+    if name == "bookmaker_performance":
+        from modelfc import bookmaker_performance
+        return bookmaker_performance.read(state)
+    if name == "model_performance":
+        from modelfc import model_performance
+        return model_performance.read(state)
     if name == "current_corner_value":
         return current_corner_value.read(state)
     if name != "create_research_snapshot":
@@ -176,7 +195,8 @@ def build_server(state_dir: Path) -> Server:
         return await asyncio.shield(work)
 
     return Server("zeno-private-research", version="0.1.0", instructions=(
-        "Private E1 team-corners research. Create one snapshot only when asked for current evidence, "
+        "Use bookmaker_performance for frozen picks and model_performance directly for aggregate forecast quality. For E1 team corners, "
+        "create one snapshot only when asked for current research evidence, "
         "then reuse its snapshot_id for every question in the investigation. Missing evidence is "
         "not a negative model result. Market snapshots and hypothetical units are not placed bets."
     ), on_list_tools=list_tools, on_call_tool=call_tool)
