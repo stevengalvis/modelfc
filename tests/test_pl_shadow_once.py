@@ -1,0 +1,295 @@
+"""Isolated private storage, synthetic forecasts, no provider traffic."""
+import base64
+from datetime import timedelta
+from unittest import TestCase
+from unittest.mock import patch
+
+from modelfc import pl_shadow_once as shadow
+from modelfc.acquisition_storage import private_store, fingerprint, encoded
+from tests import test_guarded_acquisition as harness
+from tests import test_pl_corner_research_capture as research
+from tests.test_epl_offline_integration import metadata, saved_fixture
+from tests.test_pl_calendar import NOW
+
+
+class ShadowTests(TestCase):
+    def setUp(self):
+        self.f = f = harness.CoordinatorTests()
+        f.setUp()
+        self.addCleanup(f.doCleanups)
+        r = research.ResearchCaptureTests()
+        r.setUp()
+        self.addCleanup(r.doCleanups)
+        with patch.object(shadow.capture, 'now', return_value=NOW):
+            self.freeze = r.run_capture()
+        self.assertEqual(self.freeze['state'], 'PAYLOAD_DURABLE_PRE_KICKOFF')
+        f.instant = NOW + timedelta(minutes=2)
+        self.enterContext(patch.object(shadow.guard, 'now', side_effect=lambda: f.instant))
+        self.enterContext(patch.object(shadow, 'OddsPapiTournamentClient', f.client_type))
+        self.enterContext(patch('socket.socket', side_effect=AssertionError('network')))
+        self.day = NOW.date().isoformat()
+        bindings = {}
+        f.rows = []
+        for n, forecast in enumerate(self.freeze['candidate']['computation']['forecasts']):
+            i = forecast['identity']
+            key = str(i['fixture_id'])
+            fid = 'odds-' + key
+            bindings[key] = fid
+            row = saved_fixture(17, fid)
+            row.update(startTime=i['kickoff'], participant1Name=i['home']['history_name'],
+                       participant2Name=i['away']['history_name'], participant1Id=100+n, participant2Id=200+n)
+            for market in row['bookmakerOdds']['fanduel']['markets'].values():
+                for outcome in market['outcomes'].values():
+                    player = outcome['players']['0']
+                    player.update(changedAt=f.instant.isoformat(),
+                                  priceAmerican='-111' if player['price'] < 2 else '+100')
+            f.rows.append(row)
+        if self._testMethodName == 'test_reviewed_alias_is_bound_to_both_participant_ids':
+            f.rows[0]['participant1Name'] = 'Synthetic provider alias'
+        claim = shadow.guard._name('eplprepclaim', {'competition':'E0','day':self.day})
+        pins = {}
+        with private_store(f.private) as store:
+            prep = dict(authorization_sha256='a'*64, claimed_at=NOW.isoformat())
+            store.put(claim, prep)
+            for kind, obj in [('FIXTURE_DISCOVERY', f.rows), ('MARKET_METADATA', metadata())]:
+                raw = encoded(obj)
+                record = dict(authorization_sha256=prep['authorization_sha256'], kind=kind,
+                              started_at=NOW.isoformat(), retrieved_at=NOW.isoformat(),
+                              payload_sha256=fingerprint(raw), payload_base64=base64.b64encode(raw).decode())
+                store.put(shadow.guard._name('eplprepresponse', {'claim':claim, 'kind':kind}), record)
+                pins[kind] = fingerprint(encoded(record))
+        f.auth = dict(version=1, purpose='PRIVATE_E0_FANDUEL_CORNERS', selected_day=self.day,
+                      metadata_day=self.day, reviewed_aliases={}, state_dir=str(f.state), private_dir=str(f.private),
+                      capture_dir=str(r.store), issued_at=f.instant.isoformat(),
+                      expires_at=(f.instant+timedelta(minutes=30)).isoformat(),
+                      quota_observed_at=f.instant.isoformat(), quota_remaining=14, quota_floor=13,
+                      max_requests=1, bindings=bindings, candidate_sha256=fingerprint(encoded(self.freeze['candidate'])),
+                      receipt_sha256=fingerprint(encoded(self.freeze['receipt'])),
+                      discovery_sha256=pins['FIXTURE_DISCOVERY'], metadata_sha256=pins['MARKET_METADATA'])
+        f.write_auth()
+        self.key = dict(day=self.day, competition='E0', bookmaker='fanduel')
+
+    def invoke(self, **kw):
+        return shadow.run_once(enabled=True, authorization_path=self.f.auth_path,
+                               authorization_sha256=fingerprint(self.f.auth_path.read_bytes()), **kw)
+
+    def test_dry_run_then_single_capture(self):
+        self.assertEqual(shadow.run_once(authorization_path=None, authorization_sha256=None)['status'], 'DISABLED')
+        self.assertEqual(self.invoke(check_only=True)['status'], 'PREFLIGHT_ONLY')
+        self.assertEqual(self.f.reserved(), 0)
+        result = self.invoke()
+        self.assertEqual(result['status'], 'RECORDED', result)
+        self.assertEqual(result['pairs'], 16)
+        self.assertIsNone(result['recommendation'])
+        self.assertEqual(result['provider_requests'], 1)
+        with private_store(self.f.private) as store:
+            report = store.get(result['report'])
+            self.assertEqual(len(report['comparisons']), 16)
+            self.assertEqual(len(report['unavailable']), 48)
+            self.assertTrue(all(r['research_only'] and not r['publication'] for r in report['comparisons']))
+            self.assertEqual(store.get(shadow.guard._name('shadowpayload', self.key))['sha256'],
+                             report['payload_sha256'])
+        self.f.auth['quota_remaining'] += 1
+        self.f.write_auth()
+        self.assertEqual(self.invoke()['stage'], 'CLAIM_CHECK')
+        self.assertEqual(self.f.calls, [(17,)])
+        self.assertEqual(self.f.reserved(), 1)
+
+    def test_pins_bindings_and_quotas_before_claim(self):
+        for key, wrong in [('metadata_sha256','0'*64), ('discovery_sha256','0'*64),
+                           ('candidate_sha256','0'*64), ('receipt_sha256','0'*64),
+                           ('bindings',{}), ('max_requests',2), ('quota_floor',14),
+                           ('purpose','production'), ('expires_at',NOW.isoformat())]:
+            with self.subTest(key=key), patch.dict(self.f.auth, {key:wrong}):
+                self.f.write_auth()
+                self.assertEqual(self.invoke()['status'], 'HOLD')
+        self.f.write_auth()
+        self.f.control['period']['reserved'] = 167
+        self.f.control_path.write_bytes(encoded(self.f.control))
+        self.assertEqual(self.invoke()['stage'], 'BUDGET')
+        self.assertEqual(self.f.calls, [])
+        self.assertEqual(self.f.reserved(), 167)
+
+    def test_mismatched_participant_does_not_publish_or_retry(self):
+        self.f.rows[0]['participant1Id'] += 500
+        self.assertEqual(self.invoke()['stage'], 'VALIDATION')
+        with private_store(self.f.private) as store:
+            self.assertIsNotNone(store.get(shadow.guard._name('shadowpayload', self.key)))
+            self.assertIsNone(store.get(shadow.guard._name('shadowreport', self.key)))
+        self.assertEqual(self.invoke()['stage'], 'CLAIM_CHECK')
+        self.assertEqual(self.f.calls, [(17,)])
+
+    def test_stale_prices_are_unavailable(self):
+        self.f.instant += timedelta(minutes=17)
+        result = self.invoke()
+        self.assertEqual(result['status'], 'NO_VALID_PAIRS', result)
+        self.assertEqual(result['pairs'], 0)
+
+    def test_failure_keeps_reservation_no_secret_no_retry(self):
+        with patch.object(self.f.client_type, 'retrieve', side_effect=OSError('private-key')):
+            result = self.invoke()
+        self.assertEqual(result['stage'], 'TRANSPORT')
+        self.assertNotIn('private-key', str(result))
+        self.assertEqual(self.invoke()['stage'], 'CLAIM_CHECK')
+        self.assertEqual(self.f.reserved(), 1)
+
+    def test_rollback_before_request_preserves_charge_and_never_retries(self):
+        original = shadow._RequestBudgetGuard.before_request
+        def rollback(budget, kind):
+            self.f.instant = NOW - timedelta(minutes=5)
+            return original(budget, kind)
+        with patch.object(shadow._RequestBudgetGuard, 'before_request', rollback):
+            result = self.invoke()
+        self.assertEqual(result['reason'], 'CLOCK_REVERSED')
+        self.assertEqual(self.f.calls, [])
+        self.assertEqual(self.f.reserved(), 1)
+        self.assertEqual(self.invoke()['stage'], 'CLAIM_CHECK')
+
+    def test_swapped_fixture_ids_block_before_credential_access(self):
+        mappings = self.f.auth['bindings']
+        a, b = list(mappings)[:2]
+        mappings[a], mappings[b] = mappings[b], mappings[a]
+        self.f.write_auth()
+        with patch.object(shadow, 'OddsPapiTournamentClient', side_effect=AssertionError):
+            self.assertEqual(self.invoke()['reason'], 'FIXTURE_IDENTITY')
+        self.assertEqual(self.f.reserved(), 0)
+
+    def test_after_kickoff_with_fresh_permission_is_blocked(self):
+        self.f.instant = shadow.guard._timestamp(self.freeze['receipt']['earliest_kickoff'])
+        self.f.auth.update(issued_at=self.f.instant.isoformat(), quota_observed_at=self.f.instant.isoformat(),
+                           expires_at=(self.f.instant+timedelta(minutes=10)).isoformat())
+        self.f.write_auth()
+        self.assertEqual(self.invoke()['reason'], 'WINDOW_CLOSED')
+        self.assertEqual(self.f.reserved(), 0)
+
+    def test_real_transport_single_request_with_mocked_http(self):
+        from io import BytesIO
+        from unittest.mock import MagicMock
+        import os
+        from modelfc.providers import oddspapi_tournaments as transport
+        data = BytesIO(encoded(self.f.rows))
+        data.status = 200
+        opener = MagicMock()
+        opener.open.return_value.__enter__.return_value = data
+        with patch.object(shadow, 'OddsPapiTournamentClient', transport.OddsPapiTournamentClient), \
+             patch.object(transport, 'build_opener', return_value=opener), \
+             patch.dict(os.environ, {'ODDSPAPI_API_KEY':'test-only'}), \
+             patch.object(transport, 'datetime') as dt:
+            dt.now.return_value = self.f.instant
+            result = self.invoke()
+        self.assertEqual(result['status'], 'RECORDED', result)
+        opener.open.assert_called_once()
+        url = opener.open.call_args.args[0].full_url
+        self.assertIn('/odds-by-tournaments?', url)
+        self.assertIn('tournamentIds=17&bookmaker=fanduel', url)
+        self.assertNotIn('test-only', str(result))
+
+    def test_reviewed_alias_is_bound_to_both_participant_ids(self):
+        self.assertEqual(self.invoke()['reason'], 'REVIEWED_ALIAS_REQUIRED')
+        f = self.f
+        i = self.freeze['candidate']['computation']['forecasts'][0]['identity']
+        crosswalk = [dict(source_id=i[side]['source_team_id'], history_name=i[side]['history_name'],
+                          provider_id=f.rows[0][f'participant{j}Id'],
+                          provider_name=f.rows[0][f'participant{j}Name'])
+                     for j, side in enumerate(('home', 'away'), 1)]
+        f.auth['reviewed_aliases'][str(i['fixture_id'])] = crosswalk
+        crosswalk[0]['provider_id'] += 1
+        f.write_auth()
+        self.assertEqual(self.invoke()['reason'], 'REVIEWED_ALIAS_REQUIRED')
+        self.assertEqual(f.reserved(), 0)
+        crosswalk[0]['provider_id'] -= 1
+        f.write_auth()
+        result = self.invoke()
+        self.assertEqual(result['pairs'], 16, result)
+        self.assertEqual(f.reserved(), 1)
+
+    def dictionary(self, raw):
+        from io import BytesIO
+        from unittest.mock import MagicMock
+        import os
+        from modelfc import pl_operator_once as transport
+        f = self.f
+        f.auth.update(purpose=shadow.DICTIONARY, metadata_sha256=None)
+        f.write_auth()
+        data = BytesIO(raw)
+        data.status = 200
+        opener = MagicMock()
+        opener.open.return_value.__enter__.return_value = data
+        with patch.object(transport, 'build_opener', return_value=opener), \
+             patch.object(transport, '_now', return_value=f.instant), \
+             patch.dict(os.environ, {'ODDSPAPI_API_KEY':'test-only'}):
+            self.assertEqual(self.invoke(check_only=True)['status'], 'PREFLIGHT_ONLY')
+            opener.open.assert_not_called()
+            result = self.invoke()
+            self.assertEqual(self.invoke()['reason'], 'DICTIONARY_ALREADY_CLAIMED')
+        opener.open.assert_called_once()
+        self.assertIn('/markets?language=en&', opener.open.call_args.args[0].full_url)
+        self.assertEqual(f.calls, [])
+        self.assertEqual(f.reserved(), 1)
+        self.assertNotIn('test-only', str(result))
+        return result
+
+    def quote_plan(self, digest):
+        self.f.auth.update(purpose=shadow.WITH_DICTIONARY, metadata_sha256=digest,
+                           quota_remaining=13, quota_floor=12)
+        self.f.write_auth()
+
+    def test_large_dictionary_then_independently_pinned_quote(self):
+        raw = encoded(metadata()) + b' ' * (16 * 1024 * 1024)
+        result = self.dictionary(raw)
+        self.assertEqual(result['status'], 'DICTIONARY_RETAINED', result)
+        self.assertEqual(result['source_bytes'], len(raw))
+        self.quote_plan('0'*64)
+        self.assertEqual(self.invoke()['status'], 'HOLD')
+        self.assertEqual(self.f.reserved(), 1)
+        self.quote_plan(result['metadata_sha256'])
+        self.assertEqual(self.invoke(check_only=True)['status'], 'PREFLIGHT_ONLY')
+        self.assertEqual(self.invoke()['status'], 'RECORDED')
+        self.assertEqual(self.f.calls, [(17,)])
+        self.assertEqual(self.f.reserved(), 2)
+
+    def test_malformed_dictionary_never_admitted(self):
+        result = self.dictionary(b'[{}]')
+        self.assertEqual(result['stage'], 'DICTIONARY_VALIDATION')
+        with private_store(self.f.private) as store:
+            record = store.get(shadow._dictionary_name('manifest', self.day))
+        self.quote_plan(fingerprint(encoded(record)))
+        self.assertEqual(self.invoke()['reason'], 'DICTIONARY_NOT_READY')
+        self.assertEqual(self.f.calls, [])
+
+    def test_dictionary_transport_limit(self):
+        with patch.dict(shadow._DictionaryClient._limits, MARKET_METADATA=100):
+            result = self.dictionary(b' ' * 101)
+        self.assertEqual(result['status'], 'HOLD')
+        self.assertEqual(result['stage'], 'TRANSPORT')
+
+    def test_missing_dictionary_part_blocks_quote(self):
+        result = self.dictionary(encoded(metadata()))
+        self.quote_plan(result['metadata_sha256'])
+        (self.f.private / shadow._dictionary_name('part', self.day, 0)).unlink()
+        self.assertEqual(self.invoke()['status'], 'HOLD')
+        self.assertEqual(self.f.reserved(), 1)
+
+    def test_no_implicit_fallback_to_network(self):
+        self.f.auth.update(metadata_sha256=None)
+        self.f.write_auth()
+        self.assertEqual(self.invoke()['status'], 'HOLD')
+        self.f.auth.update(purpose=shadow.DICTIONARY, metadata_day='2020-01-01')
+        self.f.write_auth()
+        self.assertEqual(self.invoke()['reason'], 'DICTIONARY_SCOPE')
+        self.assertEqual(self.f.reserved(), 0)
+
+    def test_backdated_dictionary_verification_blocks_quote(self):
+        from modelfc.acquisition_storage import Store
+        result = self.dictionary(encoded(metadata()))
+        self.quote_plan(result['metadata_sha256'])
+        get = Store.get
+
+        def altered(store, name):
+            record = get(store, name)
+            if name == shadow._dictionary_name('ready', self.day):
+                record['verified_at'] = NOW.isoformat()
+            return record
+        with patch.object(Store, 'get', altered):
+            self.assertEqual(self.invoke()['reason'], 'DICTIONARY_TIME')
+        self.assertEqual(self.f.reserved(), 1)

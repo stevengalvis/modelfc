@@ -101,6 +101,8 @@ class _PreparationClient:
         _require(bool(self.key), 'CREDENTIAL_MISSING')
         self.opener = build_opener(_NoRedirect())
 
+    _limits = KIND_MAX_BYTES
+
     def retrieve(self, kind, day, guard):
         # Deliberately no odds, account, caller URL, pagination or retry route.
         if kind == 'FIXTURE_DISCOVERY':
@@ -111,7 +113,7 @@ class _PreparationClient:
             endpoint, params = 'markets', {'language':'en'}
         else:
             raise AcquisitionRejected('REQUEST_REJECTED')
-        limit = KIND_MAX_BYTES[kind]
+        limit = self._limits[kind]
         guard.before_request(kind)
         started = _now()
         try:
