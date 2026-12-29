@@ -202,3 +202,94 @@ class ShadowTests(TestCase):
         result = self.invoke()
         self.assertEqual(result['pairs'], 16, result)
         self.assertEqual(f.reserved(), 1)
+
+    def dictionary(self, raw):
+        from io import BytesIO
+        from unittest.mock import MagicMock
+        import os
+        from modelfc import pl_operator_once as transport
+        f = self.f
+        f.auth.update(purpose=shadow.DICTIONARY, metadata_sha256=None)
+        f.write_auth()
+        data = BytesIO(raw)
+        data.status = 200
+        opener = MagicMock()
+        opener.open.return_value.__enter__.return_value = data
+        with patch.object(transport, 'build_opener', return_value=opener), \
+             patch.object(transport, '_now', return_value=f.instant), \
+             patch.dict(os.environ, {'ODDSPAPI_API_KEY':'test-only'}):
+            self.assertEqual(self.invoke(check_only=True)['status'], 'PREFLIGHT_ONLY')
+            opener.open.assert_not_called()
+            result = self.invoke()
+            self.assertEqual(self.invoke()['reason'], 'DICTIONARY_ALREADY_CLAIMED')
+        opener.open.assert_called_once()
+        self.assertIn('/markets?language=en&', opener.open.call_args.args[0].full_url)
+        self.assertEqual(f.calls, [])
+        self.assertEqual(f.reserved(), 1)
+        self.assertNotIn('test-only', str(result))
+        return result
+
+    def quote_plan(self, digest):
+        self.f.auth.update(purpose=shadow.WITH_DICTIONARY, metadata_sha256=digest,
+                           quota_remaining=13, quota_floor=12)
+        self.f.write_auth()
+
+    def test_large_dictionary_then_independently_pinned_quote(self):
+        raw = encoded(metadata()) + b' ' * (16 * 1024 * 1024)
+        result = self.dictionary(raw)
+        self.assertEqual(result['status'], 'DICTIONARY_RETAINED', result)
+        self.assertEqual(result['source_bytes'], len(raw))
+        self.quote_plan('0'*64)
+        self.assertEqual(self.invoke()['status'], 'HOLD')
+        self.assertEqual(self.f.reserved(), 1)
+        self.quote_plan(result['metadata_sha256'])
+        self.assertEqual(self.invoke(check_only=True)['status'], 'PREFLIGHT_ONLY')
+        self.assertEqual(self.invoke()['status'], 'RECORDED')
+        self.assertEqual(self.f.calls, [(17,)])
+        self.assertEqual(self.f.reserved(), 2)
+
+    def test_malformed_dictionary_never_admitted(self):
+        result = self.dictionary(b'[{}]')
+        self.assertEqual(result['stage'], 'DICTIONARY_VALIDATION')
+        with private_store(self.f.private) as store:
+            record = store.get(shadow._dictionary_name('manifest', self.day))
+        self.quote_plan(fingerprint(encoded(record)))
+        self.assertEqual(self.invoke()['reason'], 'DICTIONARY_NOT_READY')
+        self.assertEqual(self.f.calls, [])
+
+    def test_dictionary_transport_limit(self):
+        with patch.dict(shadow._DictionaryClient._limits, MARKET_METADATA=100):
+            result = self.dictionary(b' ' * 101)
+        self.assertEqual(result['status'], 'HOLD')
+        self.assertEqual(result['stage'], 'TRANSPORT')
+
+    def test_missing_dictionary_part_blocks_quote(self):
+        result = self.dictionary(encoded(metadata()))
+        self.quote_plan(result['metadata_sha256'])
+        (self.f.private / shadow._dictionary_name('part', self.day, 0)).unlink()
+        self.assertEqual(self.invoke()['status'], 'HOLD')
+        self.assertEqual(self.f.reserved(), 1)
+
+    def test_no_implicit_fallback_to_network(self):
+        self.f.auth.update(metadata_sha256=None)
+        self.f.write_auth()
+        self.assertEqual(self.invoke()['status'], 'HOLD')
+        self.f.auth.update(purpose=shadow.DICTIONARY, metadata_day='2020-01-01')
+        self.f.write_auth()
+        self.assertEqual(self.invoke()['reason'], 'DICTIONARY_SCOPE')
+        self.assertEqual(self.f.reserved(), 0)
+
+    def test_backdated_dictionary_verification_blocks_quote(self):
+        from modelfc.acquisition_storage import Store
+        result = self.dictionary(encoded(metadata()))
+        self.quote_plan(result['metadata_sha256'])
+        get = Store.get
+
+        def altered(store, name):
+            record = get(store, name)
+            if name == shadow._dictionary_name('ready', self.day):
+                record['verified_at'] = NOW.isoformat()
+            return record
+        with patch.object(Store, 'get', altered):
+            self.assertEqual(self.invoke()['reason'], 'DICTIONARY_TIME')
+        self.assertEqual(self.f.reserved(), 1)

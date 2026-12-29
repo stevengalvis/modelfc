@@ -13,11 +13,21 @@ from modelfc.acquisition_storage import AcquisitionRejected, encoded, fingerprin
 from modelfc.corner_prospective import _RequestBudgetGuard, _load
 from modelfc.corner_prospective_budget import validate_calendar_control
 from modelfc.five_league_readiness import SavedQuotes
-from modelfc.oddspapi_research_metadata import filter_metadata
-from modelfc.pl_operator_once import LONDON, KIND_MAX_BYTES
+from modelfc.oddspapi_research_metadata import filter_metadata, MAX_SOURCE_BYTES
+from modelfc.pl_operator_once import LONDON, KIND_MAX_BYTES, _PreparationClient
 from modelfc.providers.oddspapi_saved_response import _json
 from modelfc.providers.oddspapi_tournaments import OddsPapiTournamentClient, TOURNAMENT_KIND, MAX_RESPONSE_BYTES
 from modelfc.shared_odds import snapshot_from_bytes
+
+
+DICTIONARY = 'PRIVATE_E0_DICTIONARY'
+WITH_DICTIONARY = 'PRIVATE_E0_FANDUEL_WITH_DICTIONARY'
+CHUNK = 8 * 1024 * 1024
+
+
+class _DictionaryClient(_PreparationClient):
+    # Reuse the fixed endpoint, timeout, no-redirect opener and error boundary.
+    _limits = {'MARKET_METADATA': MAX_SOURCE_BYTES}
 
 
 class _Rejected(AcquisitionRejected):
@@ -39,7 +49,7 @@ def _read_plan(path, pin):
                           'receipt_sha256', 'discovery_sha256', 'metadata_sha256',
                           'metadata_day', 'bindings', 'reviewed_aliases'}, 'PLAN_SCHEMA')
     require(type(plan['version']) is int and plan['version'] == 1
-            and plan['purpose'] == 'PRIVATE_E0_FANDUEL_CORNERS'
+            and plan['purpose'] in ('PRIVATE_E0_FANDUEL_CORNERS', DICTIONARY, WITH_DICTIONARY)
             and all(type(plan[k]) is int and plan[k] > 0
                     for k in ('max_requests', 'quota_floor', 'quota_remaining'))
             and plan['max_requests'] == 1 and plan['quota_remaining'] > plan['quota_floor'],
@@ -48,6 +58,9 @@ def _read_plan(path, pin):
         require(Path(plan[k]).is_absolute(), 'PLAN_PATH')
     for k in ('selected_day', 'metadata_day'):
         require(date.fromisoformat(plan[k]).isoformat() == plan[k], 'PLAN_DATE')
+    if plan['purpose'] in (DICTIONARY, WITH_DICTIONARY):
+        require(plan['metadata_day'] == plan['selected_day'] and
+                (plan['metadata_sha256'] is None) == (plan['purpose'] == DICTIONARY), 'DICTIONARY_SCOPE')
     return plan
 
 
@@ -93,12 +106,6 @@ def _inputs(plan, store, now):
     _check_time(plan, now, deadline)
     fixtures = _json(_source(store, 'FIXTURE_DISCOVERY', plan['selected_day'],
                              plan['discovery_sha256'], now))
-    metadata, _ = filter_metadata(_source(store, 'MARKET_METADATA', plan['metadata_day'],
-                                         plan['metadata_sha256'], now))
-    snapshot_from_bytes(b'[]', metadata, retrieved_at=now)
-    require(any(m['marketType'] in ('teamtotals-corners-team1', 'teamtotals-corners-team2')
-                and m['period'] == 'fulltime' and m['handicap'] in odds.SHADOW_LINES
-                for m in _json(metadata)['markets']), 'NO_TEAM_CORNER_METADATA')
     bindings = plan['bindings']
     require(type(fixtures) is list and type(bindings) is dict and 1 <= len(bindings) <= 20
             and len(set(bindings.values())) == len(bindings), 'BINDINGS')
@@ -155,7 +162,60 @@ def _inputs(plan, store, now):
         if reviewed:
             binding = encoded(dict(_json(binding), reviewed_teams=reviewed))
         targets[fid] = (raw, binding, ids, kickoff, provider_names, reviewed)
+    metadata = None
+    if plan['purpose'] == WITH_DICTIONARY:
+        ready = store.get(_dictionary_name('ready', plan['selected_day']))
+        require(ready and ready['metadata_sha256'] == plan['metadata_sha256']
+                and guard._timestamp(ready['verified_at']) <= guard._timestamp(plan['issued_at']), 'DICTIONARY_NOT_READY')
+        metadata = _verified_dictionary(store, plan, now, guard._timestamp(ready['verified_at']))
+        require(fingerprint(metadata) == ready['filtered_sha256'], 'DICTIONARY_PROJECTION')
+    elif plan['purpose'] != DICTIONARY:
+        metadata = _filtered(_source(store, 'MARKET_METADATA', plan['metadata_day'],
+                                     plan['metadata_sha256'], now), now)
     return targets, metadata, deadline
+
+
+def _filtered(raw, now):
+    metadata, _ = filter_metadata(raw)
+    snapshot_from_bytes(b'[]', metadata, retrieved_at=now)
+    require(any(m['marketType'] in ('teamtotals-corners-team1', 'teamtotals-corners-team2')
+                and m['period'] == 'fulltime' and m['handicap'] in odds.SHADOW_LINES
+                for m in _json(metadata)['markets']), 'NO_TEAM_CORNER_METADATA')
+    return metadata
+
+
+def _dictionary_name(kind, day, index=None):
+    return guard._name('shadowdict' + kind, dict(day=day, competition='E0', index=index))
+
+
+def _verified_dictionary(store, plan, now, verified_at):
+    day = plan['selected_day']
+    claim = store.get(_dictionary_name('claim', day))
+    record = store.get(_dictionary_name('manifest', day))
+    require(claim and record and fingerprint(encoded(record)) == plan['metadata_sha256']
+            and record['claim_sha256'] == fingerprint(encoded(claim))
+            and claim['plan']['purpose'] == DICTIONARY and claim['plan']['selected_day'] == day
+            and all(claim['plan'][k] == plan[k] for k in ('candidate_sha256', 'receipt_sha256',
+                    'discovery_sha256', 'bindings', 'reviewed_aliases', 'private_dir', 'state_dir')),
+            'DICTIONARY_PIN')
+    start = guard._timestamp(record['started_at'])
+    end = guard._timestamp(record['retrieved_at'])
+    original = claim['plan']
+    require(guard._timestamp(original['issued_at']) <= guard._timestamp(claim['claimed_at'])
+            <= start <= end <= verified_at < guard._timestamp(original['expires_at'])
+            and verified_at <= now and now - start <= timedelta(hours=30), 'DICTIONARY_TIME')
+    size = record['size']
+    require(type(size) is int and 0 < size <= MAX_SOURCE_BYTES, 'DICTIONARY_SIZE')
+    parts = []
+    for offset in range(0, size, CHUNK):
+        part = store.get(_dictionary_name('part', day, offset // CHUNK))
+        require(part and part['claim_sha256'] == record['claim_sha256'], 'DICTIONARY_PART')
+        data = base64.b64decode(part['payload_base64'], validate=True)
+        require(len(data) == min(CHUNK, size - offset), 'DICTIONARY_PART')
+        parts.append(data)
+    raw = b''.join(parts)
+    require(fingerprint(raw) == record['payload_sha256'], 'DICTIONARY_INTEGRITY')
+    return _filtered(raw, now)
 
 
 def _compare(targets, raw, metadata, observed, as_of):
@@ -210,11 +270,17 @@ def run_once(*, authorization_path, authorization_sha256, enabled=False, check_o
         guard.require_runtime()
         plan = _read_plan(authorization_path, authorization_sha256)
         key = dict(day=plan['selected_day'], competition='E0', bookmaker='fanduel')
-        claim = guard._name('shadowclaim', key)
+        dictionary = plan['purpose'] == DICTIONARY
+        day = plan['selected_day']
+        claim = _dictionary_name('claim', day) if dictionary else guard._name('shadowclaim', key)
         with shared_runner(plan['state_dir']) as path, private_store(plan['private_dir']) as store:
             stage = 'CLAIM_CHECK'
             require(all(store.get(guard._name(kind, key)) is None
                         for kind in ('shadowclaim', 'shadowpayload', 'shadowreport')), 'ALREADY_CLAIMED')
+            if dictionary:
+                names = [_dictionary_name(k, day) for k in ('claim', 'manifest', 'ready')]
+                names.extend(_dictionary_name('part', day, i) for i in range(MAX_SOURCE_BYTES // CHUNK))
+                require(all(store.get(n) is None for n in names), 'DICTIONARY_ALREADY_CLAIMED')
             stage = 'REVIEWED_INPUTS'
             last = guard.now()
             targets, metadata, deadline = _inputs(plan, store, last)
@@ -238,15 +304,37 @@ def run_once(*, authorization_path, authorization_sha256, enabled=False, check_o
             if check_only is not False:
                 return dict(summary, status='PREFLIGHT_ONLY', fixtures=len(targets))
             budget = _RequestBudgetGuard(path, control, summary,
-                                         allowed_kinds=(TOURNAMENT_KIND,), invocation_limit=1)
+                                         allowed_kinds=('MARKET_METADATA' if dictionary else TOURNAMENT_KIND,),
+                                         invocation_limit=1)
             budget.calendar_check = check
-            client = OddsPapiTournamentClient(budget)
+            client = _DictionaryClient() if dictionary else OddsPapiTournamentClient(budget)
             stage = 'CLAIM'
-            _put(store, claim, dict(plan=plan, authorization_sha256=authorization_sha256,
-                                    claimed_at=check().isoformat()))
+            claim_record = dict(plan=plan, authorization_sha256=authorization_sha256,
+                                claimed_at=check().isoformat())
+            _put(store, claim, claim_record)
             stage = 'RESERVATION'
             budget.reserve(1)
             stage = 'TRANSPORT'
+            if dictionary:
+                raw, started, observed = client.retrieve('MARKET_METADATA', date.fromisoformat(day), budget)
+                stage = 'DICTIONARY_RETENTION'
+                pin = fingerprint(encoded(claim_record))
+                require(type(raw) is bytes and 0 < len(raw) <= MAX_SOURCE_BYTES, 'DICTIONARY_SIZE')
+                for offset in range(0, len(raw), CHUNK):
+                    _put(store, _dictionary_name('part', day, offset // CHUNK),
+                         dict(claim_sha256=pin, payload_base64=base64.b64encode(raw[offset:offset+CHUNK]).decode()))
+                record = dict(claim_sha256=pin, started_at=started.isoformat(), retrieved_at=observed.isoformat(),
+                              payload_sha256=fingerprint(raw), size=len(raw))
+                _put(store, _dictionary_name('manifest', day), record)
+                stage = 'DICTIONARY_VALIDATION'
+                digest = fingerprint(encoded(record))
+                require(last <= started <= observed <= check(), 'DICTIONARY_TIME')
+                retained = check()
+                filtered = _verified_dictionary(store, dict(plan, metadata_sha256=digest), retained, retained)
+                _put(store, _dictionary_name('ready', day),
+                     dict(metadata_sha256=digest, filtered_sha256=fingerprint(filtered), verified_at=check().isoformat()))
+                return dict(summary, status='DICTIONARY_RETAINED', metadata_sha256=digest,
+                            source_bytes=len(raw), filtered_sha256=fingerprint(filtered))
             started = check()
             response = client.retrieve((17,))
             raw, observed = response.payload, response.retrieved_at
@@ -290,7 +378,7 @@ def main():
     result = run_once(authorization_path=args.authorization, authorization_sha256=args.sha256,
                       enabled=True, check_only=args.check)
     print(json.dumps(result, sort_keys=True))
-    return 0 if result['status'] in ('PREFLIGHT_ONLY', 'RECORDED') else 1
+    return 0 if result['status'] in ('PREFLIGHT_ONLY', 'RECORDED', 'DICTIONARY_RETAINED') else 1
 
 
 if __name__ == '__main__':
