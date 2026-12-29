@@ -220,6 +220,90 @@ class PricedGoalsTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         priced._load_frozen_report(tampered, fingerprint(tampered), 2.5)
 
+    def test_operator_command_rejects_repinned_contradictory_reports(self):
+        for code, tournament in (('SP1', 8), ('I1', 23)):
+            with self.subTest(code=code), TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                native, mapping, history_raw, fixture_id = unpriced.sample(code)
+                ev, raw, at = unpriced.evidence(native, mapping, history_raw)
+                with patch.object(unpriced.consumer, '_now', return_value=unpriced.NOW):
+                    report = unpriced.run(ev, raw, at, fixture_id)
+                f = report['frozen']['fixture']
+                retrieved = unpriced.NOW + timedelta(minutes=1)
+                row = saved_fixture(tournament, 'odds-456')
+                row.update(participant1Name=f['home'], participant2Name=f['away'],
+                           startTime=f['kickoff'])
+                row['bookmakerOdds']['fanduel']['markets'] = {'5': market(5), '6': market(6)}
+                for m in row['bookmakerOdds']['fanduel']['markets'].values():
+                    for i, outcome in enumerate(m['outcomes'].values()):
+                        outcome['players']['0'].update(priceAmerican='-111' if i == 0 else '+100',
+                                                        changedAt=retrieved.isoformat())
+                binding = encoded({'forecast_id': report['forecast_id'], 'competition': code,
+                                   'quote_fixture_id': 'odds-456', 'home': f['home'], 'away': f['away'],
+                                   'kickoff': f['kickoff'], 'bookmaker': 'fanduel'})
+                base_args = ['--enabled', '--retrieved-at', retrieved.isoformat(), '--line', '2.5']
+                for name, content in (('payload', encoded([row])),
+                                      ('metadata', encoded(metadata())),
+                                      ('binding', binding)):
+                    path = root / (name + '.json')
+                    path.write_bytes(content)
+                    base_args.extend(['--' + name, str(path), '--' + name + '-sha256', fingerprint(content)])
+                other_code = 'I1' if code == 'SP1' else 'SP1'
+                after_freeze = (priced.timestamp(report['frozen']['frozen_at']) + timedelta(seconds=1)).isoformat()
+
+                def wrong_history_filename(r):
+                    r['history_sources'][0]['filename'] = other_code + r['history_sources'][0]['filename'][len(code):]
+
+                def wrong_history_sha(r):
+                    r['history_sources'][0]['sha256'] = '0' * 64
+
+                def wrong_native_sha(r):
+                    r['native_sha256'] = '0' * 64
+
+                def wrong_mapping_sha(r):
+                    r['mapping_sha256'] = '0' * 64
+
+                def native_after_freeze(r):
+                    r['native_retrieved_at'] = after_freeze
+
+                def history_after_freeze(r):
+                    r['history_sources'][0]['retrieved_at'] = after_freeze
+
+                def contradictory_total(r):
+                    for item in r['full_time_match_totals']:
+                        if item['line'] == 2.5:
+                            item.update(over=0.0, under=1.0)
+
+                def duplicate_total(r):
+                    match = next(item for item in r['full_time_match_totals'] if item['line'] == 2.5)
+                    r['full_time_match_totals'].append(deepcopy(match))
+
+                cases = {
+                    'wrong history filename': wrong_history_filename,
+                    'wrong history sha256': wrong_history_sha,
+                    'wrong native sha256': wrong_native_sha,
+                    'wrong mapping sha256': wrong_mapping_sha,
+                    'native receipt after freeze': native_after_freeze,
+                    'history receipt after freeze': history_after_freeze,
+                    'contradictory match total': contradictory_total,
+                    'duplicate match total': duplicate_total,
+                }
+                tampered_path = root / 'tampered_forecast.json'
+                for label, mutate_report in cases.items():
+                    with self.subTest(label=label):
+                        changed = deepcopy(report)
+                        mutate_report(changed)
+                        tampered = encoded(changed)
+                        tampered_path.write_bytes(tampered)
+                        cli_args = base_args + ['--forecast', str(tampered_path),
+                                                '--forecast-sha256', fingerprint(tampered)]
+                        out, err = StringIO(), StringIO()
+                        with patch.object(priced, '_now', return_value=retrieved), \
+                             redirect_stdout(out), redirect_stderr(err):
+                            self.assertEqual(priced.main(cli_args), 1)
+                        self.assertEqual(out.getvalue(), '')
+                        self.assertEqual(err.getvalue().strip(), 'PRICED_GOALS_CONSUMER_REJECTED')
+
 
 if __name__ == '__main__':
     unittest.main()
