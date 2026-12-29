@@ -232,6 +232,24 @@ class ConsumerTests(unittest.TestCase):
             with self.subTest(lines=lines), self.assertRaises(ValueError):
                 consumer.consume(e, fixture, native=raw, native_sha256=fingerprint(raw), native_retrieved_at=at, lines=lines, enabled=True)
 
+    def test_frozen_forecast_rejects_tampered_fields(self):
+        payload, mapping, history, fixture = sample()
+        e, raw, at = evidence(payload, mapping, history)
+        frozen = consumer.prepare(e, fixture, native=raw, native_sha256=fingerprint(raw),
+                                  native_retrieved_at=at, enabled=True)
+        tampered = (
+            ({'home_rate': frozen.home_rate + 1e-6}, '^FROZEN_RATE_CONFLICT$'),
+            ({'inputs_sha256': '0' * 64}, '^FROZEN_INPUT_HASH_CONFLICT$'),
+            ({'history_sha256': '0' * 64}, '^FROZEN_INPUT_HASH_CONFLICT$'),
+            ({'sources': tuple(reversed(frozen.sources))}, '^SOURCES_REJECTED$'),
+            ({'version': 'invalid-version'}, '^MODEL_VERSION_REJECTED$'),
+            ({'origin_record': '{}'}, '^FREEZE_CUTOFF_REJECTED$'),
+            ({'frozen_at': frozen.fixture.kickoff}, '^FREEZE_CUTOFF_REJECTED$'),
+        )
+        for changes, error in tampered:
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, error):
+                replace(frozen, **changes)
+
     def test_e1_e0_readiness_unchanged(self):
         pl, now = e0(); values = {'E0': pl, 'E1': e1()}
         baseline = report(values, as_of=now)
