@@ -68,7 +68,13 @@ Output contains the frozen model, source and history pins,
 receipts, probabilities and implementation hashes. It prints JSON on success;
 invalid input is rejected with a nonzero exit. No files are written by the
 consumer. It accepts no prices and does not calculate EV or recommendations.
-Saved-price and settlement integration are deferred.
+For existing offline saved-price research, retain and independently pin the exact
+successful JSON report **before** collecting any quotes. Then follow the
+[saved-price goals consumer guide](SPAIN_ITALY_PRICED_GOALS.md) for independently
+reviewed fixture binding, original FanDuel quotes and market metadata, and
+pre-kickoff receipt/freshness checks. That separate command matches complete
+BTTS and match-total price pairs without refitting or regenerating the forecast.
+Settlement and live recommendations are not provided by either command.
 
 Pins and caller-supplied receipts are structural evidence, not independent
 authentication of the underlying data, identities or acquisition times. The
