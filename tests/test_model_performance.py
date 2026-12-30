@@ -49,7 +49,9 @@ class PerformanceTests(unittest.TestCase):
         self.assertEqual(before,f.snapshot())
         self.assertEqual([g['market'] for g in output['groups']],['CORNER','BTTS'])
         self.assertEqual(output['groups'][1]['probability_scores']['sample_count'],1)
-        self.assertEqual(output['unavailable'],[['E0','CORNER','NOT_PROJECTED']])
+        self.assertEqual(output['unavailable'],[['E0','CORNER','NOT_PROJECTED'],
+                                                ['SP1','CORNER','NOT_PROJECTED'],
+                                                ['I1','CORNER','NOT_PROJECTED']])
         self.assertNotIn('forecast_id', json.dumps(output))
 
     def test_cutoff_separation_and_score(self):
