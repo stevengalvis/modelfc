@@ -60,6 +60,11 @@ failure, especially if storage failed while writing the completion record.
 Inspect that same store before any further use of the affected fixture.
 Never backfill the capture or retry it in another store.
 
+Only score independently retained successful command outputs. Command pairs
+bind the request hash and require a matching claim, a matching pre-kickoff
+completion and no hold at settlement. Never recover a rejected receipt from disk.
+Legacy direct captures without a command claim keep their existing contract.
+
 For a separately verified regulation final use the canonical result bytes
 from the Spain and Italy goal settlement contract. Call
 `settle(store, receipt, receipt_sha256, result_raw, result_sha256=pin,

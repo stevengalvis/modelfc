@@ -1,6 +1,7 @@
 """Opt-in paired BTTS research on the existing SP1/I1 current-season inputs."""
 
 import csv
+import fcntl
 from io import StringIO
 from pathlib import Path
 from statistics import fmean
@@ -53,7 +54,7 @@ def paired(rows, home, away, home_rate, away_rate):
     return dict(goals=_markets(home_rate, away_rate), recent=_markets(*recent))
 
 
-def capture(store, evidence, fixture_id, *, enabled=False, **native_inputs):
+def capture(store, evidence, fixture_id, *, enabled=False, request_pin=None, **native_inputs):
     """Use a dedicated existing private store. Never overwrite an earlier pair."""
     if enabled is not True:
         return dict(state='DISABLED', provider_requests=0)
@@ -80,6 +81,8 @@ def capture(store, evidence, fixture_id, *, enabled=False, **native_inputs):
         implementation_sha256=fingerprint(Path(__file__).read_bytes()),
         forecasts=forecasts,
     )
+    if request_pin is not None:
+        data['capture_request_sha256'] = digest(request_pin)
     pin = fingerprint(encoded(data))
     start, kickoff = timestamp(frozen['frozen_at']), timestamp(f['kickoff'])
     with private_store(store) as ledger:
@@ -108,14 +111,32 @@ def settle(store, receipt, receipt_sha256, result_raw, *, result_sha256, season,
     key = receipt['key']
     digest(key)
     with private_store(store) as ledger:
+        fcntl.flock(ledger.fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
         require(ledger.get('shotreceipt-' + key + '.json') == receipt, 'RECEIPT_MISSING')
         data = ledger.get('shotpair-' + key + '.json')
+        claim = ledger.get(f'shotclaim-{key}.json')
+        completion = ledger.get(f'shotcomplete-{key}.json')
+        require(ledger.get(f'shothold-{key}.json') is None, 'CAPTURE_INCOMPLETE')
     require(
         data and fingerprint(encoded(data)) == receipt['sha256'] and data['version'] == VERSION,
         'PAIR_REJECTED',
     )
     frozen = data['baseline']['frozen']
     fixture = frozen['fixture']
+    # An independently pinned pair marks command-managed captures even if
+    # their claim and completion disappear. Legacy direct captures lack both.
+    if 'capture_request_sha256' in data or claim is not None or completion is not None:
+        require(
+            isinstance(claim, dict) and isinstance(completion, dict)
+            and isinstance(claim.get('request'), dict)
+            and data.get('capture_request_sha256') == claim.get('request_sha256')
+            == fingerprint(encoded(claim['request'])) == completion.get('request_sha256')
+            and claim['request'].get('fixture') == fixture
+            and completion.get('receipt_sha256') == receipt_sha256
+            and timestamp(receipt['observed_at']) <= timestamp(completion['completed_at'])
+            < timestamp(fixture['kickoff']),
+            'CAPTURE_INCOMPLETE',
+        )
     require(
         key
         == fingerprint(

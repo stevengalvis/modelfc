@@ -82,6 +82,7 @@ def _verified_result(request, key, pair, receipt, completed):
     require(set(receipt) == {'key', 'sha256', 'observed_at'} and receipt['key'] == key
             and receipt['sha256'] == fingerprint(encoded(pair))
             and pair['version'] == recent_shooting.VERSION
+            and pair.get('capture_request_sha256') == fingerprint(encoded(request))
             and pair['provenance'] == request['provenance'], 'PAIR_RECEIPT_REJECTED')
     baseline = pair['baseline']
     frozen = baseline['frozen']
@@ -142,7 +143,7 @@ def _capture(args):
         try:
             ledger.put(claim_name, claim)
             captured = recent_shooting.capture(
-                args.store, evidence, fixture['fixture_id'], enabled=True, **native
+                args.store, evidence, fixture['fixture_id'], enabled=True, request_pin=request_pin, **native
             )
             completed = recent_shooting.goals._now()
             pair, receipt = ledger.get(pair_name), ledger.get(receipt_name)

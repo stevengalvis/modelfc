@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from modelfc import si_shooting_capture as command
 from modelfc.acquisition_storage import Store, encoded, fingerprint, private_store
-from tests.test_recent_shooting import inputs
+from tests.test_recent_shooting import inputs, score
 from tests.test_spain_italy_goals import NOW
 
 
@@ -126,6 +126,9 @@ class ShootingCaptureTests(unittest.TestCase):
         self.assert_held(args, times=[NOW] * 5 + [kickoff])
         self.assertTrue(list(self.store.glob('shotreceipt-*')))
         self.assertFalse(list(self.store.glob('shotcomplete-*')))
+        receipt = json.loads(next(self.store.glob('shotreceipt-*')).read_bytes())['record']
+        with self.assertRaisesRegex(ValueError, 'CAPTURE_INCOMPLETE'):
+            score(self.store, dict(receipt=receipt, receipt_sha256=fingerprint(encoded(receipt))))
         with patch.object(command.recent_shooting, 'capture', side_effect=AssertionError('refit')):
             self.assert_held(args)
 
@@ -134,10 +137,15 @@ class ShootingCaptureTests(unittest.TestCase):
         status, result = self.invoke(args)
         self.assertEqual(status, 0)
         key = result['receipt']['key']
+        self.assertEqual(score(self.store, result)['state'], 'RESEARCH_ONLY')
         (self.store / f'shotcomplete-{key}.json').unlink()
+        with self.assertRaisesRegex(ValueError, 'CAPTURE_INCOMPLETE'):
+            score(self.store, result)
         with patch.object(command.recent_shooting, 'capture', side_effect=AssertionError('refit')):
             self.assert_held(args)
             (self.store / f'shotclaim-{key}.json').unlink()
+            with self.assertRaisesRegex(ValueError, 'CAPTURE_INCOMPLETE'):
+                score(self.store, result)
             self.assert_held(args)
         self.assertTrue((self.store / f'shotreceipt-{key}.json').exists())
 
@@ -155,6 +163,9 @@ class ShootingCaptureTests(unittest.TestCase):
             self.assert_held(args)
         self.assertTrue(list(self.store.glob('shotcomplete-*')))
         self.assertTrue(list(self.store.glob('shothold-*')))
+        receipt = json.loads(next(self.store.glob('shotreceipt-*')).read_bytes())['record']
+        with self.assertRaisesRegex(ValueError, 'CAPTURE_INCOMPLETE'):
+            score(self.store, dict(receipt=receipt, receipt_sha256=fingerprint(encoded(receipt))))
         with patch.object(command.recent_shooting, 'capture', side_effect=AssertionError('refit')):
             self.assert_held(args)
 
