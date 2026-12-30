@@ -73,3 +73,28 @@ failure. It reuses matching final tips with their original timestamps, and
 makes the private snapshot visible atomically only after syncing the registry. Previous
 snapshots remain available by content identity. Keep both directories private
 and retain the plan and all source receipts for audit.
+
+## Use a pinned E0 refresh CSV
+
+The same command opts into saved refresh evidence when the pinned plan uses
+`purpose: PRIVATE_E0_OBSERVED_SETTLEMENT_V1`. Keep the registry and capture
+fields above, and replace `receipts` with these fields.
+
+| Field | Value |
+| --- | --- |
+| `state` | Absolute state directory read by the E0 refresh evidence loader |
+| `refresh_sha256` | Reviewed envelope hash accepted by `pl_refresh_evidence.load` |
+| `previous` | Object keyed by fixture ID with each reviewed pending tip hash. Use an empty object for fresh chains. |
+
+The E0 refresh evidence loader is required for this plan. Keep the staging
+directory outside the refresh state. The command checks the CSV bytes against
+the saved file hash and matches E0 and the frozen season, London date, exact
+London kickoff, and ordered history names from the reviewed calendar mapping.
+Missing, ambiguous, or conflicting rows are held. Both full-time scores and
+both corner counts are required, with a consistent full-time result code.
+
+An accepted row appends an `OBSERVED_FINAL` event. The saved retrieval time
+bounds when the final was observed. The event carries the CSV envelope and file
+hashes, the matched row, and the original candidate and durability bindings.
+The private quality snapshot uses its corner counts. Replay of the same
+observation retains the original event and snapshot.

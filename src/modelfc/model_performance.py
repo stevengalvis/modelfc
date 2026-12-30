@@ -27,7 +27,7 @@ def project_epl(registry, authority):
 
 
 def _project_epl_records(records, now, *, stable=False):
-    from modelfc import pl_corner_research_runner as runner
+    from modelfc import pl_corner_research_runner as runner, pl_observed_settlement
     from modelfc.pl_product_source import _result_source
 
     latest = None
@@ -73,12 +73,22 @@ def _project_epl_records(records, now, *, stable=False):
                         and t['candidate_sha256'] == done['candidate_sha256']
                         and timestamp(event['recorded_at']) <= now)
             actual = None
-            if events and events[-1]['state'] == 'FINAL':
+            if events and events[-1]['state'] in ('FINAL', pl_observed_settlement.FINAL):
                 tip = events[-1]
-                require(tip['transition']['kind'] == 'result' and not any(
+                kind = tip['transition']['kind']
+                raw = encoded(tip['evidence'])
+                pin = tip['transition']['source_sha256']
+                recorded = timestamp(tip['recorded_at'])
+                require(not any(
                     e['state'] in ('RESCHEDULED','POSTPONED','CANCELED','HELD_STATUS_CONFLICT') for e in events))
-                evidence = _result_source(encoded(tip['evidence']), tip['transition']['source_sha256'],
-                                          fixture, timestamp(tip['recorded_at']))
+                if tip['state'] == pl_observed_settlement.FINAL:
+                    require(kind == pl_observed_settlement.KIND
+                            and all(event['state'] == 'PENDING' for event in events[:-1]))
+                    evidence = pl_observed_settlement.validate(
+                        raw, pin, fixture, intent['request']['options'], result['receipt'], recorded)
+                else:
+                    require(kind == 'result')
+                    evidence = _result_source(raw, pin, fixture, recorded)
                 actual = [evidence[s+'_corners'] for s in ('home','away')]
                 require(all(type(n) is int for n in actual))
             pairs = [p for p in candidate['paired_probabilities'] if str(p['fixture_id']) == fid]
