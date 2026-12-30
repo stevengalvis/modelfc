@@ -123,6 +123,8 @@ def _project(plan, report, payload, forecasts, clock):
     slots = {(fid, side, line) for fid in index if fid not in report['missing']
              for side in ('HOME', 'AWAY') for line in shadow.odds.SHADOW_LINES}
     for row in report['unavailable']:
+        _check(row['reason'] in ('CORNER_PAIR_REJECTED', 'CORNER_QUOTE_STALE', 'CORNER_QUOTE_UNDATED',
+                                 'CORNER_PRICE_REJECTED', 'CORNER_OUTCOME_MAPPING_REJECTED'))
         slots.remove((row['fixture'], row['team'], row['line']))
     rows = _json(base64.b64decode(payload['payload_base64'], validate=True))
     rows = rows if isinstance(rows, list) else [rows]
@@ -160,11 +162,16 @@ def _project(plan, report, payload, forecasts, clock):
             prices[pair['comparison_sha256']] = _price(
                 pair, forecast, policy, retrieved, decision, kickoff, payload, raw[fid])
         fresh = sum(decision < timestamp(p['expires_at']) for p in prices.values())
-        _check(len(prices) == row['valid_pairs'] and fresh == row['fresh_pairs']
+        state = ('MISSING_FIXTURE' if fid in report['missing'] else 'NO_FRESH_PAIRS' if not fresh
+                 else 'PRIVATE_CANDIDATE' if row['candidates'] else 'NO_QUALIFIER')
+        _check(row['state'] == state and len(prices) == row['valid_pairs'] and fresh == row['fresh_pairs']
                and len(row['candidates']) == len({p['side'] for p in row['candidates']}))
         for pick in row['candidates']:
             offers.append(_offer(pick, prices[pick['comparison_sha256']], fixture, decision))
-        fixtures.append(dict(fixture, missing=fid in report['missing'], snapshot_prices=list(prices.values())))
+        excluded = [dict(side=r['team'], line=r['line'], reason=r['reason'])
+                    for r in report['unavailable'] if r['fixture'] == fid]
+        fixtures.append(dict(fixture, missing=fid in report['missing'], snapshot_state=state,
+                             snapshot_prices=list(prices.values()), unavailable=excluded))
     _check(not slots)
     now = clock()
     _check(decision <= now)

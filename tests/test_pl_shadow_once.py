@@ -368,7 +368,13 @@ class ShadowTests(TestCase):
         with private_store(f.private) as store:
             report = store.get(result['report'])
             from modelfc import epl_corner_value as value
+            with patch.object(store, "get", return_value=None):
+                pending = value._read(store, f.auth_path.read_bytes(), lambda: f.instant)
+                self.assertEqual(pending["status"], "NOT_CAPTURED")
+                self.assertEqual(pending["offers"], [])
             view = value._read(store, f.auth_path.read_bytes(), lambda: f.instant)
+            self.assertEqual(sum(len(row["unavailable"]) + len(row["snapshot_prices"])
+                                 for row in view["fixtures"]), 56)
             self.assertEqual(len(view["fixtures"]), 7)
             self.assertEqual(view["current_pairs"], result["pairs"])
             self.assertEqual(view["status"], "OK")
@@ -400,6 +406,9 @@ class ShadowTests(TestCase):
             review = report["private_review"]
             picks = [p for row in review["fixtures"] for p in row["candidates"]]
             with patch.dict(picks[0], {"expected_profit": 42}):
+                with self.assertRaises(ValueError):
+                    project()
+            with patch.dict(review["fixtures"][0], {"state": "MISSING_FIXTURE"}):
                 with self.assertRaises(ValueError):
                     project()
             with patch.dict(review, {"policy": "unknown"}):
