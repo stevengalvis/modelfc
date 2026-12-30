@@ -220,52 +220,67 @@ def record_evidence(registry, *, operation_id, fixture_id, raw, source_sha256, k
         result=_capture_result(intent,done)
         matches=[i for i in intent['fixtures'] if i['provider_fixture_id']==fixture_id]
         require(len(matches)==1,'RESEARCH_UNKNOWN_FIXTURE');identity=matches[0]
-        transition=dict(operation_id=operation_id,fixture=identity,candidate_sha256=done['candidate_sha256'],
-                        kind=kind,source_sha256=source_sha256,previous=previous,reason=reason)
-        require(fingerprint(encoded(transition))==reviewed_transition_sha256,'RESEARCH_TRANSITION_NOT_REVIEWED')
-        chain=_chain(rows,operation_id,fixture_id)
-        for event in chain:
-            if event['transition']==transition:return event
-        require(previous==(chain[-1]['event_sha256'] if chain else None),'RESEARCH_STALE_CHAIN_TIP')
-        require((not chain and reason is None) or (chain and type(reason) is str and 0<len(reason.strip())<=2000))
-        observed=now()
-        require(observed>=timestamp(result['candidate']['write_started_at']),'RESEARCH_CLOCK_REJECTED')
-        if chain:require(observed>=timestamp(chain[-1]['recorded_at']),'RESEARCH_CLOCK_REJECTED')
-        if kind=='calendar':
-            require(calendar_options is not None and calendar_options['reviewed_contract_sha256']==intent['request']['contract'])
-            options={**calendar_options,'bundle_sha256':source_sha256}
-            calendar=_calendar(raw,options)
-            original_retrieved=timestamp(result['candidate']['computation']['readiness']['calendar']['retrieved_at'])
-            require(original_retrieved<=calendar.retrieved_at<=observed,'RESEARCH_STALE_STATUS_EVIDENCE')
-            matched=[m for m in calendar.matches if str(m.fixture_id)==fixture_id]
-            require(len(matched)==1,'RESEARCH_MISSING_FIXTURE')
-            m=matched[0];updated=_identity(m)
-            require(all(updated[k]==identity[k] for k in identity if k!='kickoff_utc'),'RESEARCH_FIXTURE_IDENTITY_CONFLICT')
-            evidence=dict(bundle_sha256=source_sha256,source_sha256=calendar.source_sha256,
-                          retrieved_at=calendar.retrieved_at.isoformat(),fixture=updated,status=m.status)
-            state=('RESCHEDULED' if updated['kickoff_utc']!=identity['kickoff_utc'] else
-                   'CANCELED' if m.status=='CANCELLED' else 'POSTPONED' if m.status=='POSTPONED' else 'PENDING')
-        else:
-            # Pure existing normalized receipt validator only; never call its
-            # qualification, writer, projection or publication functions.
-            from modelfc.pl_product_source import _result_source
-            evidence=_result_source(raw,source_sha256,identity,observed)
-            state='PENDING' if evidence['home_corners'] is None else 'FINAL'
-            if result['state']!='PAYLOAD_DURABLE_PRE_KICKOFF':state='EXCLUDED_CAPTURE'
-            if any(e['state'] in ('RESCHEDULED','POSTPONED','CANCELED') for e in chain):state='HELD_STATUS_CONFLICT'
-        if state=='PENDING' and any(e['state'] in ('RESCHEDULED','POSTPONED','CANCELED') for e in chain):
-            state='HELD_STATUS_CONFLICT'
-        if chain:require(timestamp(evidence['retrieved_at'])>=timestamp(chain[-1]['evidence']['retrieved_at']),
-                         'RESEARCH_EVIDENCE_TIME_REGRESSION')
-        require(len(rows)<MAX_RECORDS,'RESEARCH_REGISTRY_CAPACITY')
-        event=dict(operation_id=operation_id,fixture_id=fixture_id,transition=transition,
-                   recorded_at=observed.isoformat(),evidence=evidence,state=state,
-                   reviewed_transition_sha256=reviewed_transition_sha256,
-                   implementation_sha256={n:fingerprint((Path(__file__).parent/n).read_bytes())
-                      for n in ('pl_corner_research_runner.py','pl_product_source.py','pl_calendar.py')})
-        event['event_sha256']=fingerprint(encoded(event))
-        _put(store,_name('event',event['event_sha256']),event)
+        event = _prepare_evidence(
+            rows, result, intent, done, identity, raw=raw, source_sha256=source_sha256,
+            kind=kind, reviewed_transition_sha256=reviewed_transition_sha256,
+            previous=previous, reason=reason, calendar_options=calendar_options)
+        name = _name('event', event['event_sha256'])
+        if rows.get(name) != event:
+            _put(store, name, event)
         return event
+
+
+def _prepare_evidence(rows, result, intent, done, identity, *, raw, source_sha256, kind,
+                      reviewed_transition_sha256, previous, reason, calendar_options, observed=None):
+    """Build the same immutable transition for manual append and batch preflight."""
+    operation_id = intent['operation_id']
+    fixture_id = identity['provider_fixture_id']
+    transition=dict(operation_id=operation_id,fixture=identity,candidate_sha256=done['candidate_sha256'],
+                    kind=kind,source_sha256=source_sha256,previous=previous,reason=reason)
+    require(fingerprint(encoded(transition))==reviewed_transition_sha256,'RESEARCH_TRANSITION_NOT_REVIEWED')
+    chain=_chain(rows,operation_id,fixture_id)
+    for event in chain:
+        if event['transition']==transition:return event
+    require(previous==(chain[-1]['event_sha256'] if chain else None),'RESEARCH_STALE_CHAIN_TIP')
+    require((not chain and reason is None) or (chain and type(reason) is str and 0<len(reason.strip())<=2000))
+    if observed is None:
+        observed = now()
+    require(observed>=timestamp(result['candidate']['write_started_at']),'RESEARCH_CLOCK_REJECTED')
+    if chain:require(observed>=timestamp(chain[-1]['recorded_at']),'RESEARCH_CLOCK_REJECTED')
+    if kind=='calendar':
+        require(calendar_options is not None and calendar_options['reviewed_contract_sha256']==intent['request']['contract'])
+        options={**calendar_options,'bundle_sha256':source_sha256}
+        calendar=_calendar(raw,options)
+        original_retrieved=timestamp(result['candidate']['computation']['readiness']['calendar']['retrieved_at'])
+        require(original_retrieved<=calendar.retrieved_at<=observed,'RESEARCH_STALE_STATUS_EVIDENCE')
+        matched=[m for m in calendar.matches if str(m.fixture_id)==fixture_id]
+        require(len(matched)==1,'RESEARCH_MISSING_FIXTURE')
+        m=matched[0];updated=_identity(m)
+        require(all(updated[k]==identity[k] for k in identity if k!='kickoff_utc'),'RESEARCH_FIXTURE_IDENTITY_CONFLICT')
+        evidence=dict(bundle_sha256=source_sha256,source_sha256=calendar.source_sha256,
+                      retrieved_at=calendar.retrieved_at.isoformat(),fixture=updated,status=m.status)
+        state=('RESCHEDULED' if updated['kickoff_utc']!=identity['kickoff_utc'] else
+               'CANCELED' if m.status=='CANCELLED' else 'POSTPONED' if m.status=='POSTPONED' else 'PENDING')
+    else:
+        # Pure existing normalized receipt validator only; never call its
+        # qualification, writer, projection or publication functions.
+        from modelfc.pl_product_source import _result_source
+        evidence=_result_source(raw,source_sha256,identity,observed)
+        state='PENDING' if evidence['home_corners'] is None else 'FINAL'
+        if result['state']!='PAYLOAD_DURABLE_PRE_KICKOFF':state='EXCLUDED_CAPTURE'
+        if any(e['state'] in ('RESCHEDULED','POSTPONED','CANCELED') for e in chain):state='HELD_STATUS_CONFLICT'
+    if state=='PENDING' and any(e['state'] in ('RESCHEDULED','POSTPONED','CANCELED') for e in chain):
+        state='HELD_STATUS_CONFLICT'
+    if chain:require(timestamp(evidence['retrieved_at'])>=timestamp(chain[-1]['evidence']['retrieved_at']),
+                     'RESEARCH_EVIDENCE_TIME_REGRESSION')
+    require(len(rows)<MAX_RECORDS,'RESEARCH_REGISTRY_CAPACITY')
+    event=dict(operation_id=operation_id,fixture_id=fixture_id,transition=transition,
+               recorded_at=observed.isoformat(),evidence=evidence,state=state,
+               reviewed_transition_sha256=reviewed_transition_sha256,
+               implementation_sha256={n:fingerprint((Path(__file__).parent/n).read_bytes())
+                  for n in ('pl_corner_research_runner.py','pl_product_source.py','pl_calendar.py')})
+    event['event_sha256']=fingerprint(encoded(event))
+    return event
 
 
 def inspect_fixture(registry, *, operation_id, fixture_id, authority=None):

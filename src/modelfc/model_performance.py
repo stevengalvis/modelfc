@@ -22,72 +22,81 @@ def require(ok):
 def project_epl(registry, authority):
     """Trusted operator only. Return bytes for independent review outside the MCP."""
     from modelfc import pl_corner_research_runner as runner
+    with runner._registry(registry, authority) as store:
+        return _project_epl_records(runner._inventory(store), datetime.now(timezone.utc))
+
+
+def _project_epl_records(records, now, *, stable=False):
+    from modelfc import pl_corner_research_runner as runner
     from modelfc.pl_product_source import _result_source
 
-    with runner._registry(registry, authority) as store:
-        records = runner._inventory(store)
-        now = datetime.now(timezone.utc)
-        rows = []
-        consumed = set()
-        for key, intent in records.items():
-            if not key.startswith('intent-'):
-                continue
-            op = intent['operation_id']
-            done_key = runner._name('done', op)
-            require(key == runner._name('intent', op) and done_key in records)
-            consumed.update((key, done_key))
-            require(intent['request_sha256'] == fingerprint(encoded(intent['request'])))
-            next_day = intent['request']['options'].get('next_day', False)
-            require(type(next_day) is bool)
-            done = records[done_key]
-            result = runner._capture_result(intent, done)
-            require(result['state'] == 'PAYLOAD_DURABLE_PRE_KICKOFF')
-            candidate = result['candidate']
-            require(timestamp(result['receipt']['payload_durability_observed_at']) <= now)
-            forecasts = candidate['computation']['forecasts']
-            require(len(forecasts) == len(intent['fixtures']))
-            for forecast in forecasts:
-                require(forecast.get('date_contract') == 'next-day-prior-observation-day-v1'
-                        if next_day else 'date_contract' not in forecast)
-                identity = forecast['identity']
-                fid = str(identity['fixture_id'])
-                fixture, = [f for f in intent['fixtures'] if f['provider_fixture_id'] == fid]
-                require(fixture['competition'] == identity['competition'] == 'E0'
-                        and timestamp(fixture['kickoff_utc']) == timestamp(identity['kickoff'])
-                        and all(fixture[s+'_team'] == identity[s]['history_name'] for s in ('home','away')))
-                events = runner._chain(records, op, fid)
-                for event in events:
-                    name = runner._name('event', event['event_sha256'])
-                    require(records.get(name) == event and name not in consumed)
-                    consumed.add(name)
-                    t = event['transition']
-                    require(t['fixture'] == fixture and t['operation_id'] == op
-                            and t['candidate_sha256'] == done['candidate_sha256']
-                            and timestamp(event['recorded_at']) <= now)
-                actual = None
-                if events and events[-1]['state'] == 'FINAL':
-                    tip = events[-1]
-                    require(tip['transition']['kind'] == 'result' and not any(
-                        e['state'] in ('RESCHEDULED','POSTPONED','CANCELED','HELD_STATUS_CONFLICT') for e in events))
-                    evidence = _result_source(encoded(tip['evidence']), tip['transition']['source_sha256'],
-                                              fixture, timestamp(tip['recorded_at']))
-                    actual = [evidence[s+'_corners'] for s in ('home','away')]
-                    require(all(type(n) is int for n in actual))
-                pairs = [p for p in candidate['paired_probabilities'] if str(p['fixture_id']) == fid]
-                probs = []
-                for side in ('home', 'away'):
-                    for line in (3.5,4.5,5.5,6.5):
-                        p, = [p for p in pairs if p['venue'] == side and p['line'] == line]
-                        probs.append(p['model_over'])
-                require(len(pairs) == 8)
-                rows.append(dict(id=fid, kickoff=fixture['kickoff_utc'], actual=actual,
-                                 expected=[forecast['prediction'][s]['expected_corners'] for s in ('home','away')],
-                                 probabilities=probs, next_day=next_day))
-        require(consumed == set(records))
-        data = dict(version=VERSION, generated_at=now.isoformat(), rows=sorted(rows,key=lambda r:r['id']))
-        raw = encoded(dict(data=data, sha256=fingerprint(encoded(data))))
-        _epl(raw, now)
-        return raw
+    latest = None
+    rows = []
+    consumed = set()
+    for key, intent in records.items():
+        if not key.startswith('intent-'):
+            continue
+        op = intent['operation_id']
+        done_key = runner._name('done', op)
+        require(key == runner._name('intent', op) and done_key in records)
+        consumed.update((key, done_key))
+        require(intent['request_sha256'] == fingerprint(encoded(intent['request'])))
+        next_day = intent['request']['options'].get('next_day', False)
+        require(type(next_day) is bool)
+        done = records[done_key]
+        result = runner._capture_result(intent, done)
+        require(result['state'] == 'PAYLOAD_DURABLE_PRE_KICKOFF')
+        candidate = result['candidate']
+        durable = timestamp(result['receipt']['payload_durability_observed_at'])
+        require(durable <= now)
+        latest = max(latest or durable, durable)
+        forecasts = candidate['computation']['forecasts']
+        require(len(forecasts) == len(intent['fixtures']))
+        for forecast in forecasts:
+            require(forecast.get('date_contract') == 'next-day-prior-observation-day-v1'
+                    if next_day else 'date_contract' not in forecast)
+            identity = forecast['identity']
+            fid = str(identity['fixture_id'])
+            fixture, = [f for f in intent['fixtures'] if f['provider_fixture_id'] == fid]
+            require(fixture['competition'] == identity['competition'] == 'E0'
+                    and timestamp(fixture['kickoff_utc']) == timestamp(identity['kickoff'])
+                    and all(fixture[s+'_team'] == identity[s]['history_name'] for s in ('home','away')))
+            events = runner._chain(records, op, fid)
+            for event in events:
+                name = runner._name('event', event['event_sha256'])
+                require(records.get(name) == event and name not in consumed)
+                consumed.add(name)
+                recorded = timestamp(event['recorded_at'])
+                latest = max(latest, recorded)
+                t = event['transition']
+                require(t['fixture'] == fixture and t['operation_id'] == op
+                        and t['candidate_sha256'] == done['candidate_sha256']
+                        and timestamp(event['recorded_at']) <= now)
+            actual = None
+            if events and events[-1]['state'] == 'FINAL':
+                tip = events[-1]
+                require(tip['transition']['kind'] == 'result' and not any(
+                    e['state'] in ('RESCHEDULED','POSTPONED','CANCELED','HELD_STATUS_CONFLICT') for e in events))
+                evidence = _result_source(encoded(tip['evidence']), tip['transition']['source_sha256'],
+                                          fixture, timestamp(tip['recorded_at']))
+                actual = [evidence[s+'_corners'] for s in ('home','away')]
+                require(all(type(n) is int for n in actual))
+            pairs = [p for p in candidate['paired_probabilities'] if str(p['fixture_id']) == fid]
+            probs = []
+            for side in ('home', 'away'):
+                for line in (3.5,4.5,5.5,6.5):
+                    p, = [p for p in pairs if p['venue'] == side and p['line'] == line]
+                    probs.append(p['model_over'])
+            require(len(pairs) == 8)
+            rows.append(dict(id=fid, kickoff=fixture['kickoff_utc'], actual=actual,
+                             expected=[forecast['prediction'][s]['expected_corners'] for s in ('home','away')],
+                             probabilities=probs, next_day=next_day))
+    require(consumed == set(records))
+    generated = latest if stable and latest is not None else now
+    data = dict(version=VERSION, generated_at=generated.isoformat(), rows=sorted(rows, key=lambda r: r['id']))
+    raw = encoded(dict(data=data, sha256=fingerprint(encoded(data))))
+    _epl(raw, now)
+    return raw
 
 
 def _epl(raw, now):
