@@ -126,6 +126,12 @@
     "expiry": "2027-03-01"
   },
   {
+    "file": "src/modelfc/spain_italy_goal_settlement.py",
+    "reason": "docs/SPAIN_ITALY_GOAL_SETTLEMENT.md documents the operator invocation of settle() with independently pinned offline reports and results.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
     "file": "src/modelfc/spain_italy_goals.py",
     "reason": "docs/SPAIN_ITALY_GOALS_CONSUMER.md documents the offline pinned-input goals command.",
     "owner": "stevengalvis",
