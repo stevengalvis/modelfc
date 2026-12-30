@@ -92,6 +92,17 @@ class BookTests(unittest.TestCase):
         self.assertEqual((pending['pending'], pending['win_rate'], pending['profit_units'], pending['roi']),
                          (1, None, None, None))
 
+    def test_unreported_edge_is_never_counted_as_zero(self):
+        from tests.test_corner_trial import pick
+        rows = [pick(1), pick(2, no_vig_probability_edge=0)]
+        with patch.object(b, '_later', return_value=None):
+            bands = b._group(rows, b.CORNER_START, {}, None)['by_no_vig_edge_pp']
+        self.assertEqual(bands['unavailable']['picks'], 1)
+        self.assertEqual(bands['0_to_below_5']['picks'], 1)
+        self.assertIsNone(bands['unavailable']['roi'])
+        with self.assertRaises(ValueError):
+            b._edge_band(dict(no_vig_probability_edge=float('nan')))
+
     def test_epl_corner_replay_and_missing_certificate(self):
         f = self.fixture(epl.EPLResultTests)
         identity = f.freeze('TEAM_TOTAL')

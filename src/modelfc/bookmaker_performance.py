@@ -94,6 +94,8 @@ def _calibration(pairs):
 
 
 def _edge_band(offer):
+    if "no_vig_probability_edge" not in offer:
+        return "unavailable"
     edge = offer["no_vig_probability_edge"]
     if type(edge) not in (int, float) or not -1 <= edge <= 1:
         raise ValueError("INVALID_NO_VIG_EDGE")
@@ -124,7 +126,7 @@ def _group(rows, now, cache, state):
             pairs.append((p, q, int(row["result"] == "WIN")))
         bands["below_50" if p < .5 else "50_to_below_65" if p < .65 else "65_plus"].append(row)
         if offer["market_type"] == "TEAM_TOTAL" and offer["competition"] in ("E0", "E1"):
-            edge_bands[_edge_band(offer)].append(row)
+            edge_bands.setdefault(_edge_band(offer), []).append(row)
             has_corner_edges = True
         if failed or not later_supported:
             continue
