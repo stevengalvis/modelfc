@@ -35,6 +35,21 @@ class PreparationTests(TestCase):
     def run_prepare(self):
         return operator.prepare(enabled=True,authorization_path=self.f.auth_path)
 
+    def test_same_day_discovery_only_is_bounded(self):
+        f = self.f
+        f.auth.update(version=2, max_requests=1)
+        f.write_auth()
+        self.assertEqual(self.run_prepare()['status'], 'HOLD')
+        f.auth.update(selected_day=f.instant.date().isoformat(), quota_remaining=20)
+        f.write_auth()
+        self.assertEqual(self.run_prepare()['status'], 'HOLD')
+        f.auth.update(quota_remaining=21)
+        f.write_auth()
+        self.assertEqual(self.run_prepare()['status'], 'RETAINED_UNREVIEWED')
+        self.assertEqual(self.run_prepare()['status'], 'HOLD')
+        self.assertEqual(self.calls, ['FIXTURE_DISCOVERY'])
+        self.assertEqual(f.reserved(), 1)
+
     def test_disabled_has_no_reads_or_client(self):
         with patch.object(operator,'_authorization',side_effect=AssertionError):
             self.assertEqual(operator.prepare()['status'],'DISABLED')

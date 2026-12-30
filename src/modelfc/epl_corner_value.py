@@ -191,7 +191,7 @@ def _project(plan, report, payload, forecasts, clock, limit=3):
 def _read(store, raw, clock, limit=3):
     plan = _json(raw)
     _check(plan['purpose'] == shadow.PREMATCH and shadow.valid_slate(plan))
-    key = dict(day=plan['selected_day'], competition='E0', bookmaker=plan.get('bookmaker', 'fanduel'))
+    key = shadow.evidence_key(plan)
     report = store.get(guard._name('shadowreport', key))
     if report is None:
         return dict(_empty('NOT_CAPTURED'), day=plan['selected_day'], bookmaker=key['bookmaker'])
@@ -238,8 +238,10 @@ def _combined(store, primary, second, clock):
     fd, dk = _json(primary), _json(second)
     _check(fd['version'] == dk['version'] == 2 and fd['bookmaker'] == 'fanduel'
            and dk['bookmaker'] == 'draftkings')
-    for key in ('selected_day', 'state_dir', 'private_dir', 'capture_dir', 'candidate_sha256',
-                'receipt_sha256', 'bindings', 'reviewed_aliases', 'metadata_sha256', 'discovery_sha256'):
+    _check(fd.get('window') == dk.get('window'))
+    if 'window' in fd:
+        _check(timestamp(fd['expires_at']) == timestamp(dk['expires_at']))
+    for key in shadow.SLATE_PINS:
         _check(fd[key] == dk[key])
     now = clock()
     views = [_read(store, raw, lambda: now, None) for raw in (primary, second)]
@@ -252,6 +254,7 @@ def _combined(store, primary, second, clock):
               else 'NOT_CAPTURED' if all(v['status'] == 'NOT_CAPTURED' for v in views)
               else 'NO_FRESH_PAIRS')
     return dict(_empty(status), bookmaker='best_available', day=fd['selected_day'],
+                window=fd.get('window', 'single'),
                 policy=_V2, as_of=now.isoformat(), captured_pairs=total, current_pairs=active,
                 offers=_best(rows), snapshot_offers=_best(historical),
                 books={v['bookmaker']: dict(status=v['status'], captured_pairs=v['captured_pairs'],
@@ -260,6 +263,22 @@ def _combined(store, primary, second, clock):
                                bookmaker=v['bookmaker'], snapshot_state=f['snapshot_state'],
                                pairs=len(f['snapshot_prices']), missing=f['missing'])
                           for v in views for f in v['fixtures']])
+
+
+def _trial(store, primary, now):
+    early = (primary, guard._local_bytes(_DK_PLAN, 16384, private=True))
+    late = tuple(guard._local_bytes(path.with_suffix('.late.json'), 16384, private=True)
+                 for path in (_PLAN, _DK_PLAN))
+    first = _json(primary)
+    for pair, window in ((early, 'early'), (late, 'late')):
+        for raw, book in zip(pair, ('fanduel', 'draftkings')):
+            plan = _json(raw)
+            _check(plan['window'] == window and plan['bookmaker'] == book and shadow.valid_slate(plan)
+                   and all(first[k] == plan[k] for k in shadow.SLATE_PINS)
+                   and timestamp(plan['expires_at']) == timestamp(first['expires_at'])
+                   + timedelta(minutes=shadow.WINDOWS['early'] - shadow.WINDOWS[window]))
+    switch = timestamp(_json(late[0])['expires_at']) - timedelta(minutes=5)
+    return _combined(store, *(early if now < switch else late), lambda: now)
 
 
 def read(state):
@@ -272,6 +291,8 @@ def read(state):
         _check(Path(plan['state_dir']) == state and Path(plan['private_dir']) == path)
         with private_store(path) as store:
             _check(plan.get('bookmaker', 'fanduel') == 'fanduel')
+            if 'window' in plan:
+                return _trial(store, raw, datetime.now(timezone.utc))
             if plan['version'] == 2 and _DK_PLAN.exists():
                 second = guard._local_bytes(_DK_PLAN, 16384, private=True)
                 if _json(second)['selected_day'] == plan['selected_day']:

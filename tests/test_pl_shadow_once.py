@@ -383,6 +383,58 @@ class ShadowTests(TestCase):
             self.assertEqual(shadow.valid_slate(plan), 1 <= size <= 10)
             self.assertFalse(shadow.valid_slate(dict(plan, bookmaker='invalid')))
 
+    def test_same_day_windows_share_pins_but_never_claims(self):
+        from modelfc import epl_corner_value as value
+        f = self.f
+        digest = self.dictionary(encoded(metadata()))['metadata_sha256']
+        kickoff = min(shadow.guard._timestamp(row['startTime']) for row in f.rows)
+        f.auth.update(version=2, purpose=shadow.PREMATCH, bookmaker='fanduel',
+                      quota_remaining=None, quota_observed_at=None, metadata_sha256=digest)
+        def select(window, minutes):
+            f.auth.update(window=window, expires_at=(kickoff-timedelta(minutes=minutes-5)).isoformat())
+            f.write_auth()
+        select('late', 30)
+        self.assertEqual(self.invoke()['reason'], 'EARLY_PIN')
+        select('early', 30)
+        self.assertEqual(self.invoke()['reason'], 'WINDOW_SCOPE')
+        select('early', 90)
+        self.assertEqual(self.invoke(check_only=True)['status'], 'PREFLIGHT_ONLY')
+        self.assertEqual(self.invoke()['reason'], 'NOT_DUE')
+        reports = []
+        with patch('modelfc.pl_private_review.account_remaining', return_value=50):
+            for window, minutes in [('early', 90), ('late', 30)]:
+                select(window, minutes)
+                f.instant = kickoff - timedelta(minutes=minutes)
+                result = self.invoke()
+                self.assertEqual(result['status'], 'RECORDED', result)
+                reports.append(result['report'])
+                self.assertEqual(self.invoke()['reason'], 'ALREADY_CLAIMED')
+                with private_store(f.private) as store:
+                    view = value._read(store, f.auth_path.read_bytes(), lambda: f.instant)
+                    self.assertTrue(view['captured_pairs'])
+                    self.assertIsNotNone(store.get(reports[0]))
+        self.assertNotEqual(*reports)
+        self.assertEqual(f.reserved(), 3)
+
+    def test_trial_reader_switches_both_books_together(self):
+        from modelfc import epl_corner_value as value
+        self._seven_fixture_plan()
+        plan = dict(self.f.auth, version=2, window='early', bookmaker='fanduel')
+        switch = shadow.guard._timestamp(plan['expires_at']) + timedelta(minutes=55)
+        late = dict(plan, window='late', expires_at=(switch+timedelta(minutes=5)).isoformat())
+        files = {value._DK_PLAN: encoded(dict(plan, bookmaker='draftkings')),
+                 value._PLAN.with_suffix('.late.json'): encoded(late),
+                 value._DK_PLAN.with_suffix('.late.json'): encoded(dict(late, bookmaker='draftkings'))}
+        with private_store(self.f.private) as store, patch.object(
+                value.guard, '_local_bytes', side_effect=lambda p, *a, **kw: files[p]):
+            for delta, window in [(-1, 'early'), (0, 'late')]:
+                view = value._trial(store, encoded(plan), switch + timedelta(seconds=delta))
+                self.assertEqual(view['window'], window)
+                self.assertEqual(view['status'], 'NOT_CAPTURED')
+            files[value._DK_PLAN] = encoded(dict(plan, bookmaker='draftkings', metadata_sha256='0'*64))
+            with self.assertRaises(ValueError):
+                value._trial(store, encoded(plan), switch)
+
     def test_dual_book_private_review(self):
         from modelfc import epl_corner_value as value
         from modelfc.providers.oddspapi_tournaments import request_parameters, TournamentRejected
