@@ -84,6 +84,12 @@
     "expiry": "2027-03-01"
   },
   {
+    "file": "src/modelfc/pl_auto_settlement.py",
+    "reason": "docs/EPL_AUTO_SETTLEMENT.md documents the opt-in private result settlement command.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
     "file": "src/modelfc/pl_corner_calibration.py",
     "reason": "docs/EPL_CORNERS_PILOT_PACKET.md documents the calibration report command.",
     "owner": "stevengalvis",

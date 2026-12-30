@@ -1,0 +1,75 @@
+# Offline private EPL corner settlement
+
+Use this opt-in command from a reviewed ModelFC release after the matches. It
+appends evidence to the original private E0 research registry and stages a
+private model-quality snapshot for review. It performs zero provider requests.
+The December 30, 2026 experiment is excluded. No credentials are needed.
+
+## Prepare the private inputs
+
+Use the original registry authority and operation from the forecast freeze.
+Check the pre-kickoff durability receipt. Independently verify each original
+result source against the frozen football-data.org fixture ID, competition,
+home and away teams, kickoff, regulation-final status, completion and retrieval
+times, and both regulation corner counts. Retain the original bytes separately.
+The command checks the supplied pins and contract. The operator establishes
+provenance and independent verification before authorizing the plan.
+
+Prepare distinct, existing, operator-owned 0700 inbox and stage directories
+outside deployment or served paths. Place each approved receipt in the inbox as
+`<fixture-id>.json`, owned by the operator with mode 0600. Use exact canonical
+JSON bytes from `modelfc.acquisition_storage.encoded`. A receipt has these fields.
+
+| Fields | Values |
+| --- | --- |
+| `fixture` | Exact original registry fixture object with competition, provider, provider_fixture_id, home_team, away_team and kickoff_utc |
+| `status`, `period` | `FINISHED`, `REGULATION` |
+| `completed_at`, `retrieved_at` | Original UTC instants with offsets, after the frozen kickoff and in chronological order |
+| `home_corners`, `away_corners` | Verified regulation counts, integers from 0 to 1000 |
+| `home_goals`, `away_goals` | Use null for both when supplying only corner results |
+| `provider`, `source_sha256` | Result source name and SHA-256 of the separately retained original result bytes |
+
+Write a 0600 `plan.json` in the same inbox. Independently check the SHA-256 of
+the exact plan bytes. The plan has these fields.
+
+| Field | Value |
+| --- | --- |
+| `purpose` | `PRIVATE_E0_CORNER_SETTLEMENT_V1` |
+| `registry` | Original authority object with absolute `path` and integer `device`, `inode` and `owner` |
+| `stage_dir` | Absolute private stage directory path |
+| `operation_id` | Original registry operation ID |
+| `candidate_sha256`, `durability_sha256` | SHA-256 of each original capture inner record's canonical bytes, excluding the storage envelope |
+| `selected_day`, `next_day` | Original London fixture date in YYYY-MM-DD and original cutoff flag. Use false for a same-day freeze. |
+| `receipts` | Object keyed by fixture ID. Each entry has `receipt_sha256` for the canonical receipt bytes, `source_sha256` for the original source bytes and `previous` for the reviewed pending chain tip's event hash, or null for a new chain. Omit entries whose evidence is unavailable. |
+
+## Run and inspect
+
+```sh
+python3 -B -m modelfc.pl_auto_settlement --execute --inbox "$INBOX" --plan-sha256 "$PLAN_SHA256"
+```
+
+Without `--execute` the command reports `DISABLED` and reads no files.
+`STAGED` reports counts by outcome. `RECORDED` is a new final event and
+`EXISTING` is the same receipt already at the final chain tip. Review every
+`HELD_*` count. Missing receipts or counts, invalid receipts, stale chain tips,
+and conflicting status or final evidence receive no automatic event. Review
+conflicting evidence through the manual evidence process. The projection uses
+the existing accepted final tips, including any previously settled fixture for
+which this batch held an alternate receipt.
+
+The command validates the proposed full E0 projection before writing. An
+incomplete or ineligible capture elsewhere in the registry can block projection
+under the existing quality rules. The snapshot keeps the frozen probabilities
+and expected counts and separates same-day and next-day cohorts. Its timestamp
+is the latest included evidence observation or capture durability observation.
+The reported file is an immutable 0600 store envelope in the stage directory.
+The canonical bytes of its inner `record` match `projection_sha256`. Review
+these bytes privately. The command performs no installation or publication.
+
+A nonzero exit reports `HOLD`. Inspect the registry, authorities, input pins and
+stage before retrying. An interrupted write may have left some immutable final
+events in the registry. The exact plan can be replayed after resolving an I/O
+failure. It reuses matching final tips with their original timestamps, and
+makes the private snapshot visible atomically only after syncing the registry. Previous
+snapshots remain available by content identity. Keep both directories private
+and retain the plan and all source receipts for audit.
