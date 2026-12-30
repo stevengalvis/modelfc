@@ -6,6 +6,7 @@ existing shared prospective control. Public functions expose no clock or endpoin
 """
 import base64
 from datetime import date, datetime, timedelta, timezone
+from http.client import HTTPException
 import os
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -132,7 +133,7 @@ class _PreparationClient:
             raise
         except HTTPError as exc:
             raise AcquisitionRejected(_http_failure_code(getattr(exc, 'code', None))) from None
-        except (URLError, OSError):
+        except (URLError, OSError, HTTPException):
             raise AcquisitionRejected('EPL_PREPARATION_TRANSPORT_REJECTED') from None
         finally:
             guard.after_request()
