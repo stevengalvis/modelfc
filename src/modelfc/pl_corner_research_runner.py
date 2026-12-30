@@ -261,6 +261,13 @@ def _prepare_evidence(rows, result, intent, done, identity, *, raw, source_sha25
                       retrieved_at=calendar.retrieved_at.isoformat(),fixture=updated,status=m.status)
         state=('RESCHEDULED' if updated['kickoff_utc']!=identity['kickoff_utc'] else
                'CANCELED' if m.status=='CANCELLED' else 'POSTPONED' if m.status=='POSTPONED' else 'PENDING')
+    elif kind == 'observed_result':
+        from modelfc import pl_observed_settlement
+        require(result['state'] == 'PAYLOAD_DURABLE_PRE_KICKOFF'
+                and all(e['state'] == 'PENDING' for e in chain))
+        evidence = pl_observed_settlement.validate(
+            raw, source_sha256, identity, intent['request']['options'], result['receipt'], observed)
+        state = pl_observed_settlement.FINAL
     else:
         # Pure existing normalized receipt validator only; never call its
         # qualification, writer, projection or publication functions.
@@ -279,6 +286,9 @@ def _prepare_evidence(rows, result, intent, done, identity, *, raw, source_sha25
                reviewed_transition_sha256=reviewed_transition_sha256,
                implementation_sha256={n:fingerprint((Path(__file__).parent/n).read_bytes())
                   for n in ('pl_corner_research_runner.py','pl_product_source.py','pl_calendar.py')})
+    if kind == 'observed_result':
+        event['implementation_sha256']['pl_observed_settlement.py'] = fingerprint(
+            Path(pl_observed_settlement.__file__).read_bytes())
     event['event_sha256']=fingerprint(encoded(event))
     return event
 

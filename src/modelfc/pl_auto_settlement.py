@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 from zoneinfo import ZoneInfo
 
-from modelfc import model_performance, pl_corner_research_runner as runner
+from modelfc import model_performance, pl_corner_research_runner as runner, pl_observed_settlement
 from modelfc.acquisition_storage import encoded, fingerprint, private_store, read_file
 from modelfc.history_coverage import timestamp
 from modelfc.pl_product_source import _result_source
@@ -29,15 +29,29 @@ def _pin(value):
 def _plan(raw, pin):
     require(fingerprint(raw) == pin, 'SETTLEMENT_PLAN_PIN_MISMATCH')
     plan = _json(raw)
-    require(type(plan) is dict and set(plan) == {
+    require(type(plan) is dict)
+    common = {
         'purpose', 'registry', 'stage_dir', 'operation_id', 'candidate_sha256',
-        'durability_sha256', 'selected_day', 'next_day', 'receipts',
-    })
-    require(plan['purpose'] == PURPOSE and type(plan['next_day']) is bool
+        'durability_sha256', 'selected_day', 'next_day',
+    }
+    observed = plan.get('purpose') == pl_observed_settlement.PURPOSE
+    require(set(plan) == common | (
+        {'state', 'refresh_sha256', 'previous'} if observed else {'receipts'}))
+    require(plan['purpose'] in (PURPOSE, pl_observed_settlement.PURPOSE)
+            and type(plan['next_day']) is bool
+            and isinstance(plan['operation_id'], str)
             and re.fullmatch('[A-Za-z0-9_-]{1,80}', plan['operation_id'])
             and _pin(plan['candidate_sha256']) and _pin(plan['durability_sha256']))
     authority = plan['registry']
     require(type(authority) is dict and set(authority) == {'path', 'device', 'inode', 'owner'})
+    if observed:
+        previous = plan['previous']
+        require(type(previous) is dict and len(previous) <= runner.MAX_FIXTURES
+                and all(re.fullmatch('[1-9][0-9]{0,18}', fid) and _pin(pin)
+                        for fid, pin in previous.items())
+                and _pin(plan['refresh_sha256'])
+                and isinstance(plan['state'], str) and Path(plan['state']).is_absolute())
+        return plan, runner.RegistryAuthority(**authority)
     receipts = plan['receipts']
     require(type(receipts) is dict and len(receipts) <= runner.MAX_FIXTURES)
     for fid, receipt in receipts.items():
@@ -116,7 +130,9 @@ def _settle(inbox, store, stage, plan):
             and options.get('next_day', False) is plan['next_day'], 'SETTLEMENT_CUTOFF_MISMATCH')
     fixtures = intent['fixtures']
     require(0 < len(fixtures) <= runner.MAX_FIXTURES)
-    require(set(plan['receipts']) <= {fixture['provider_fixture_id'] for fixture in fixtures},
+    csv_plan = plan['purpose'] == pl_observed_settlement.PURPOSE
+    entries = plan['previous'] if csv_plan else plan['receipts']
+    require(set(entries) <= {fixture['provider_fixture_id'] for fixture in fixtures},
             'SETTLEMENT_UNKNOWN_FIXTURE')
     directories = {(info.st_dev, info.st_ino)
                    for info in (os.fstat(inbox.fd), os.fstat(store.fd), os.fstat(stage.fd))}
@@ -125,15 +141,24 @@ def _settle(inbox, store, stage, plan):
         if name.startswith('intent-')), 'SETTLEMENT_DIRECTORY_OVERLAP')
 
     observed = runner.now()
+    if csv_plan:
+        require(not Path(plan['stage_dir']).resolve().is_relative_to(Path(plan['state']).resolve()),
+                'SETTLEMENT_DIRECTORY_OVERLAP')
+        evidence = pl_observed_settlement.load(
+            plan['state'], plan['refresh_sha256'], options, observed)
     pending = {}
     counts = {}
     for identity in fixtures:
         require(identity['competition'] == 'E0' and identity['provider'] == 'football-data.org'
                 and timestamp(identity['kickoff_utc']).astimezone(LONDON).date().isoformat() == day,
                 'SETTLEMENT_FIXTURE_SCOPE_MISMATCH')
-        state, event = _prepare_fixture(
-            inbox, plan['receipts'].get(identity['provider_fixture_id']), rows, result, intent, done,
-            identity, observed)
+        if csv_plan:
+            state, event = pl_observed_settlement.prepare_fixture(
+                evidence, plan, rows, result, intent, done, identity, observed)
+        else:
+            state, event = _prepare_fixture(
+                inbox, entries.get(identity['provider_fixture_id']), rows, result, intent, done,
+                identity, observed)
         counts[state] = counts.get(state, 0) + 1
         if event is not None:
             pending[runner._name('event', event['event_sha256'])] = event
@@ -156,7 +181,7 @@ def _settle(inbox, store, stage, plan):
 
 
 def run(inbox_dir, *, plan_sha256=None, enabled=False):
-    """Use one pinned plan and saved receipt set in an owner-only inbox."""
+    """Use one pinned plan and saved evidence in an owner-only inbox."""
     if enabled is not True:
         return dict(state='DISABLED', provider_requests=0)
     with private_store(inbox_dir) as inbox:
