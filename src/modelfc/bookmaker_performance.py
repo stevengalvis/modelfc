@@ -147,8 +147,60 @@ def _trial(rows, now, cache, state):
             for strategy in ("best_value", "higher_probability", "best_value_50_to_below_65")]
 
 
+CORNER_START = datetime(2026, 12, 31, tzinfo=timezone.utc)
+_CORNER_NAMES = ("all_best_value", "under_3_5", "away_under", "away_under_3_5", "lines_3_5_to_6_5")
+
+
+def _corner_trial(rows, now, *, start=CORNER_START):
+    """Reduce validated strategy rows only. The MCP caller always uses the locked start."""
+    report = dict(version="e1-corners-v1", start_utc=start.isoformat(), competition="E1",
+                  rule="Overlapping Best Value team corner subsets. Never sum.",
+                  status="READ_FAILED", groups={})
+    if rows is None:
+        return report
+    groups = {name: [] for name in _CORNER_NAMES}
+    evidence = {}
+    for row in rows:
+        o = row["offer"]
+        if (o["competition"], o["market_type"], row["strategy"]) != ("E1", "TEAM_TOTAL", "best_value"):
+            continue
+        published = pub._time(row["published_at_utc"])
+        if not start <= published <= now:
+            continue
+        key = row["publication_id"]
+        line = o["line"]
+        if (key in evidence or published >= pub._time(o["kickoff_utc"])
+                or o["direction"] not in ("UNDER", "OVER") or o["team_side"] not in ("HOME", "AWAY")
+                or type(line) not in (float, int) or not math.isfinite(line) or line < 0
+                or row["result"] not in ("WIN", "LOSS", "PUSH", "PENDING", "SIMULATION_VOID")):
+            raise ValueError("INVALID_CORNER_TRIAL")
+        evidence[key] = [row["record_hash"], row["result"], row["profit_units"]]
+        under = o["direction"] == "UNDER"
+        away = o["team_side"] == "AWAY"
+        groups["all_best_value"].append(row)
+        if under and line == 3.5:
+            groups["under_3_5"].append(row)
+            if away:
+                groups["away_under_3_5"].append(row)
+        if under and away:
+            groups["away_under"].append(row)
+        if 3.5 <= line <= 6.5:
+            groups["lines_3_5_to_6_5"].append(row)
+    for name, items in groups.items():
+        stats = pub._summary(items)
+        if not stats["settled"]:
+            stats["profit_units"] = None
+        pairs = [(_selection_probability(r["offer"]), _prob(r["offer"]["no_vig_market_probability"]),
+                  int(r["result"] == "WIN")) for r in items if r["result"] in ("WIN", "LOSS")]
+        report["groups"][name] = dict(**stats, scored=len(pairs), scores=_scores(pairs))
+    report.update(status="SCHEDULED" if now < start else "TRACKING" if evidence else "NO_PICKS",
+                  evidence_sha256=pub._canonical_hash([report["version"], start.isoformat(), sorted(evidence.items())]))
+    return report
+
+
 def read(state):
     now = pub._now()
+    corner_trial = _corner_trial(None, now)
     groups, unavailable, cache = [], [], {}
     trial = dict(start_utc=TRIAL_START.isoformat(), status="READ_FAILED", groups=[],
                  rule="E1 first picks by publication time. Subset of Best Value, decisive p in [0.50,0.65). Overlapping arms.")
@@ -172,6 +224,11 @@ def read(state):
                 status = "SCHEDULED" if now < TRIAL_START else "TRACKING" if any(
                     item["picks"] for item in trial_groups) else "NO_PICKS"
                 trial.update(status=status, groups=trial_groups)
+                try:
+                    corner_trial = _corner_trial(rows, now)
+                except Exception:
+                    # Isolate malformed evidence from other reports.
+                    corner_trial = _corner_trial(None, now)
             groups.extend(batch)
             if not batch:
                 unavailable.append([label, "NO_PICKS"])
@@ -179,6 +236,7 @@ def read(state):
             capacity = isinstance(exc, LedgerError) and str(exc) == pick_strategies.CAPACITY_ERROR
             unavailable.append([label, pick_strategies.CAPACITY_ERROR if capacity else "READ_FAILED"])
     return dict(as_of=now.isoformat(), groups=groups, unavailable=unavailable, prospective_trial=trial,
+                corner_trial=corner_trial,
                 scope="Validated picks only. Published and independent strategies overlap. Never sum across groups.",
                 scoring="Same decisive picks vs no-vig book. Positive improvement favors model. Simulated one-unit ROI includes pushes.",
                 movement="Later saved same-book pre-match pair, possibly old, conditional on no push. No confirmed close. Entry decimal from American odds times later fair probability minus one. E0 unsupported.")
