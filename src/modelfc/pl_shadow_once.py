@@ -44,12 +44,12 @@ def _read_plan(path, pin):
     raw = guard._local_bytes(path, 16384, private=True)
     require(fingerprint(raw) == pin, 'PLAN_CHANGED')
     plan = _json(raw)
-    require(type(plan) is dict and set(plan) == {'version', 'purpose', 'selected_day', 'state_dir', 'private_dir',
+    require(type(plan) is dict and set(plan) - {'bookmaker'} == {'version', 'purpose', 'selected_day', 'state_dir', 'private_dir',
                           'capture_dir', 'issued_at', 'expires_at', 'quota_observed_at',
                           'quota_remaining', 'quota_floor', 'max_requests', 'candidate_sha256',
                           'receipt_sha256', 'discovery_sha256', 'metadata_sha256',
                           'metadata_day', 'bindings', 'reviewed_aliases'}, 'PLAN_SCHEMA')
-    require(type(plan['version']) is int and plan['version'] == 1
+    require(type(plan['version']) is int and plan['version'] in (1, 2)
             and plan['purpose'] in ('PRIVATE_E0_FANDUEL_CORNERS', DICTIONARY, WITH_DICTIONARY, PREMATCH)
             and all(type(plan[k]) is int and plan[k] > 0
                     for k in ('max_requests', 'quota_floor'))
@@ -64,11 +64,24 @@ def _read_plan(path, pin):
     if plan['purpose'] in (DICTIONARY, WITH_DICTIONARY):
         require(plan['metadata_day'] == plan['selected_day'] and
                 (plan['metadata_sha256'] is None) == (plan['purpose'] == DICTIONARY), 'DICTIONARY_SCOPE')
+    if plan['version'] == 2:
+        require(_scheduled(plan) and plan.get('bookmaker') in ('fanduel', 'draftkings'),
+                'BOOKMAKER_SCOPE')
+    else:
+        require('bookmaker' not in plan, 'BOOKMAKER_SCOPE')
     if plan['purpose'] == PREMATCH:
         require(date.fromisoformat(plan['metadata_day']) + timedelta(days=1)
                 == date.fromisoformat(plan['selected_day']) and type(plan['bindings']) is dict
-                and len(plan['bindings']) == 7 and type(plan['metadata_sha256']) is str, 'SLATE_SCOPE')
+                and valid_slate(plan) and type(plan['metadata_sha256']) is str, 'SLATE_SCOPE')
     return plan
+
+
+def valid_slate(plan):
+    size = len(plan['bindings'])
+    if plan['version'] == 1:
+        return size == 7 and 'bookmaker' not in plan
+    return (plan['version'] == 2 and _scheduled(plan) and 1 <= size <= 10
+            and plan.get('bookmaker') in ('fanduel', 'draftkings'))
 
 
 def _scheduled(plan):
@@ -176,7 +189,7 @@ def _inputs(plan, store, now):
             require(key not in aliases, 'ALIAS_SCOPE')
         binding = encoded(dict(forecast_id=forecast['forecast_sha256'], competition='E0',
                                source_fixture_id=key, quote_fixture_id=fid, home=names[0],
-                               away=names[1], kickoff=kickoff.isoformat(), bookmaker='fanduel'))
+                               away=names[1], kickoff=kickoff.isoformat(), bookmaker=plan.get('bookmaker', 'fanduel')))
         if reviewed:
             binding = encoded(dict(_json(binding), reviewed_teams=reviewed))
         targets[fid] = (raw, binding, ids, kickoff, provider_names, reviewed)
@@ -240,8 +253,8 @@ def _verified_dictionary(store, plan, now, verified_at):
     return _filtered(raw, now)
 
 
-def _compare(targets, raw, metadata, observed, as_of):
-    snapshot = snapshot_from_bytes(raw, metadata, retrieved_at=observed)
+def _compare(targets, raw, metadata, observed, as_of, bookmaker="fanduel"):
+    snapshot = snapshot_from_bytes(raw, metadata, retrieved_at=observed, bookmaker=bookmaker)
     saved = SavedQuotes(raw, fingerprint(raw), metadata, fingerprint(metadata), observed)
     comparisons, unavailable = [], []
     seen = set()
@@ -262,11 +275,11 @@ def _compare(targets, raw, metadata, observed, as_of):
                     options = dict(forecast_sha256=fingerprint(forecast), binding_raw=binding,
                                    binding_sha256=fingerprint(binding), team_side=team,
                                    line=line, as_of=as_of, enabled=True)
-                    if reviewed is None:
+                    if reviewed is None and bookmaker == "fanduel":
                         out = odds.compare_shadow(forecast, saved, **options)
                     else:
-                        replay = odds._consume(forecast, saved, reviewed_teams=reviewed, **options)
-                        out = odds._shadow_record(replay, binding, team, line)
+                        replay = odds._consume(forecast, saved, reviewed_teams=reviewed, bookmaker=bookmaker, **options)
+                        out = odds._shadow_record(replay, binding, team, line, bookmaker)
                 except ValueError as exc:
                     if str(exc) not in {'CORNER_PAIR_REJECTED', 'CORNER_QUOTE_STALE',
                                         'CORNER_QUOTE_UNDATED', 'CORNER_PRICE_REJECTED',
@@ -295,7 +308,8 @@ def run_once(*, authorization_path, authorization_sha256, enabled=False, check_o
     try:
         guard.require_runtime()
         plan = _read_plan(authorization_path, authorization_sha256)
-        key = dict(day=plan['selected_day'], competition='E0', bookmaker='fanduel')
+        key = dict(day=plan['selected_day'], competition='E0', bookmaker=plan.get('bookmaker', 'fanduel'))
+        bookmaker = key['bookmaker']
         dictionary = plan['purpose'] == DICTIONARY
         day = plan['selected_day']
         claim = _dictionary_name('claim', day) if dictionary else guard._name('shadowclaim', key)
@@ -352,7 +366,7 @@ def run_once(*, authorization_path, authorization_sha256, enabled=False, check_o
                 from modelfc.pl_private_review import account_remaining
                 stage = 'ACCOUNT'
                 quota_time = check()
-                remaining = account_remaining()
+                remaining = account_remaining(bookmaker)
                 require(remaining - 1 >= plan['quota_floor'], 'PROVIDER_FLOOR')
                 _put(store, guard._name('shadowquota', key),
                      dict(remaining=remaining, observed_at=check().isoformat(),
@@ -381,7 +395,8 @@ def run_once(*, authorization_path, authorization_sha256, enabled=False, check_o
                 return dict(summary, status='DICTIONARY_RETAINED', metadata_sha256=digest,
                             source_bytes=len(raw), filtered_sha256=fingerprint(filtered))
             started = check()
-            response = client.retrieve((17,))
+            response = (client.retrieve((17,), bookmaker=bookmaker) if bookmaker == "draftkings"
+                        else client.retrieve((17,)))
             raw, observed = response.payload, response.retrieved_at
             require(response.http_status == 200 and type(raw) is bytes and 0 < len(raw) <= MAX_RESPONSE_BYTES,
                     'RESPONSE')
@@ -395,11 +410,11 @@ def run_once(*, authorization_path, authorization_sha256, enabled=False, check_o
             request_checked = last
             as_of = check()
             require(started <= request_checked <= observed <= as_of < deadline, 'QUOTE_TIME')
-            report = _compare(targets, raw, metadata, observed, as_of)
+            report = _compare(targets, raw, metadata, observed, as_of, bookmaker)
             stage = 'REPORT'
             if plan['purpose'] == PREMATCH:
                 from modelfc.pl_private_review import shortlist
-                snapshot = snapshot_from_bytes(raw, metadata, retrieved_at=observed)
+                snapshot = snapshot_from_bytes(raw, metadata, retrieved_at=observed, bookmaker=bookmaker)
                 report['private_review'] = shortlist(targets, report, snapshot, check())
             check()
             name = guard._name('shadowreport', key)

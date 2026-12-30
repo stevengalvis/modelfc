@@ -34,7 +34,7 @@ class SnapshotReuseTests(TestCase):
             self.assertEqual(self.consume(), first)
             self.assertEqual(parse.call_count, 1)
         with patch.object(odds, '_saved_snapshot',
-                          side_effect=lambda p, m, t: odds.snapshot_from_bytes(p, m, retrieved_at=t)):
+                          side_effect=lambda p, m, t, b: odds.snapshot_from_bytes(p, m, retrieved_at=t, bookmaker=b)):
             self.assertEqual(self.consume(), first)
         snapshot = odds._saved_snapshot(self.saved.payload, self.saved.metadata, self.saved.retrieved_at)
         with self.assertRaises(FrozenInstanceError):

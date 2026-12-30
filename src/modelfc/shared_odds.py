@@ -67,7 +67,7 @@ class SnapshotFixture:
 @dataclass(frozen=True)
 class OddsBatchSnapshot:
     provider: Literal["oddspapi"]
-    bookmaker: Literal["fanduel"]
+    bookmaker: Literal["fanduel", "draftkings"]
     retrieved_at: datetime
     payload_sha256: str
     metadata_sha256: str
@@ -84,14 +84,14 @@ def _canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
-def snapshot_from_bytes(payload: bytes, metadata: bytes, *, retrieved_at: datetime) -> OddsBatchSnapshot:
+def snapshot_from_bytes(payload: bytes, metadata: bytes, *, retrieved_at: datetime, bookmaker="fanduel") -> OddsBatchSnapshot:
     """Parse each supplied source once; consumers never reparse provider bytes."""
     if (not isinstance(payload, bytes) or not 0 < len(payload) <= MAX_RESPONSE_BYTES
             or not isinstance(metadata, bytes) or not 0 < len(metadata) <= MAX_METADATA_BYTES):
         raise ReplayError("SOURCE_SIZE_REJECTED")
     observed = utc(retrieved_at)
-    normalized = process_saved_response(_json(payload), _json(metadata), retrieved_at=observed)
-    return _snapshot(normalized, hashlib.sha256(payload).hexdigest(), hashlib.sha256(metadata).hexdigest())
+    normalized = process_saved_response(_json(payload), _json(metadata), retrieved_at=observed, bookmaker=bookmaker)
+    return _snapshot(normalized, hashlib.sha256(payload).hexdigest(), hashlib.sha256(metadata).hexdigest(), bookmaker)
 
 
 def snapshot_from_files(response, metadata, *, response_sha256, metadata_sha256, retrieved_at):
@@ -101,7 +101,7 @@ def snapshot_from_files(response, metadata, *, response_sha256, metadata_sha256,
     return _snapshot(normalized, response_sha256, metadata_sha256)
 
 
-def _snapshot(normalized, payload_sha256, metadata_sha256):
+def _snapshot(normalized, payload_sha256, metadata_sha256, bookmaker="fanduel"):
     observed = utc(datetime.fromisoformat(normalized["retrieved_at_utc"]))
     fixtures = []
     for row in normalized["fixtures"]:
@@ -115,7 +115,7 @@ def _snapshot(normalized, payload_sha256, metadata_sha256):
             _canonical(row["inventory"]), _canonical(row["metadata_diagnostics"]),
             _canonical({k: v for k, v in row.items() if k not in {"prices", "present_markets", "inventory", "metadata_diagnostics"}}),
             home_provider_team_id=row.get("home_provider_team_id"), away_provider_team_id=row.get("away_provider_team_id")))
-    return OddsBatchSnapshot("oddspapi", "fanduel", observed, payload_sha256, metadata_sha256, tuple(fixtures))
+    return OddsBatchSnapshot("oddspapi", bookmaker, observed, payload_sha256, metadata_sha256, tuple(fixtures))
 
 
 def _names(fixture, historical_names):
@@ -150,7 +150,7 @@ def corner_selections(snapshot: OddsBatchSnapshot, fixture: SnapshotFixture) -> 
 
 def btts_observation(snapshot: OddsBatchSnapshot, fixture: SnapshotFixture, *, historical_names) -> BttsObservation:
     """Reuse strict BTTS contracts and per-book pairing without reinterpreting metadata."""
-    if fixture not in snapshot.fixtures:
+    if snapshot.bookmaker != "fanduel" or fixture not in snapshot.fixtures:
         raise ValueError("UNBOUND_BTTS_FIXTURE")
     home, away = _names(fixture, historical_names)
     identity = BttsFixture(competition=fixture.identity.competition, provider=snapshot.provider,

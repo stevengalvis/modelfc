@@ -86,8 +86,10 @@ def _quote_status(raw, fixture, book, market, player, family, observed, updated_
     return "AVAILABLE"
 
 
-def process_saved_response(payload: object, metadata: object, *, retrieved_at: datetime) -> dict:
+def process_saved_response(payload: object, metadata: object, *, retrieved_at: datetime, bookmaker="fanduel") -> dict:
     """Preserve individual outcomes; shared inventory never pairs across books."""
+    if bookmaker not in ("draftkings", "fanduel"):
+        _reject("UNSUPPORTED_BOOKMAKER")
     observed = utc(retrieved_at)
     fixtures = payload if isinstance(payload, list) else [payload] if isinstance(payload, dict) else None
     if fixtures is None or len(fixtures) > MAX_FIXTURES:
@@ -134,9 +136,9 @@ def process_saved_response(payload: object, metadata: object, *, retrieved_at: d
         updated = raw.get("updatedAt")
         updated_future = updated is not None and _utc(updated) > observed
         books = raw.get("bookmakerOdds")
-        if not isinstance(books, dict) or set(books) - {"fanduel"}:
+        if not isinstance(books, dict) or set(books) - {bookmaker}:
             _reject("UNSUPPORTED_BOOKMAKER")
-        book = books.get("fanduel")
+        book = books.get(bookmaker)
         inventory = _analyze_book(book, dictionary, observed_at=observed,
             fixture_stale=raw.get("staleOdds") is True, known_market_ids=known, excluded_ids=excluded)
         prices, diagnostics = [], list(inventory["metadata_diagnostics"])
@@ -168,7 +170,7 @@ def process_saved_response(payload: object, metadata: object, *, retrieved_at: d
                                      and player.get("mainLine") is False else family)
                     status = _quote_status(raw, fixture, book, market, player, family, observed, updated_future)
                     changed, bookmaker_changed = player.get("changedAt"), player.get("bookmakerChangedAt")
-                    prices.append({"bookmaker": "fanduel", "market_id": mid, "outcome_id": oid,
+                    prices.append({"bookmaker": bookmaker, "market_id": mid, "outcome_id": oid,
                         "bookmaker_market_id": market.get("bookmakerMarketId"),
                         "bookmaker_outcome_id": player.get("bookmakerOutcomeId"),
                         "player_id": pid, "family": actual_family, "market_type": definition["marketType"],

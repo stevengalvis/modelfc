@@ -74,7 +74,7 @@ def shortlist(targets, report, snapshot, decision_at):
                 publication_allowed=False, research_only=True, fixtures=results)
 
 
-def account_remaining():
+def account_remaining(bookmaker="fanduel"):
     """Single unmetered read. Never expose account payload, token or URL."""
     import os
     from urllib.parse import urlencode
@@ -98,7 +98,7 @@ def account_remaining():
         limit, used = sub['request_limit'], sub['request_count']
         if (type(current) is not str or not current or sub['is_active'] is not True
                 or 10 not in sub['sport_ids'] or not isinstance(sub['bookmakers'], dict)
-                or 'fanduel' not in sub['bookmakers'] or type(limit) is not int
+                or bookmaker not in sub['bookmakers'] or type(limit) is not int
                 or type(used) is not int or not 0 <= used <= limit):
             raise ValueError
         return limit - used
