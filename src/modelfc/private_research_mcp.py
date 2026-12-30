@@ -71,6 +71,7 @@ _TOOLS = (
     Tool(name="model_performance", description=(
         "Read validated forecast accuracy by league and market, separate from snapshot experiments. "
         "Includes settled, pending and upcoming counts, Brier score, log loss, calibration and corner errors. "
+        "Separate SP1/I1 recent shooting replay and prospective comparisons. "
         "No provider calls. Missing evidence is not zero performance."),
         inputSchema={"type": "object", "properties": {}, "additionalProperties": False},
         annotations=_READ),

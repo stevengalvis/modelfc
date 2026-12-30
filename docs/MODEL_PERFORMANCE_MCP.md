@@ -74,3 +74,35 @@ outcomes and profits. Compare digests only for successful TRACKING reports. Unch
 can skip narrative review. A settlement correction changes the digest. SCHEDULED precedes the
 cutoff, NO_PICKS means no eligible records, and READ_FAILED means evidence is unavailable.
 Version any rule changes separately. The existing probability trial and EPL review are independent.
+
+### Recent shooting form in Spain and Italy
+
+The separate `recent_shooting` field compares the five-game venue shooting
+variant with the existing goals model on identical fixtures. A negative delta
+(recent minus goals, after rounding means to eight decimals) favors recent form.
+The two Brier scores cover BTTS and over 2.5 goals. Team goal MAE averages
+absolute errors over both teams. These metrics say nothing about returns.
+
+`retrospective` is a fixed reference from the eight [saved seasons](ATTACK_COMPARISON.md).
+To reproduce it offline, in the order listed, run `recent_shooting.replay_season`
+with each filename, bytes, listed hash and retrieval timestamp, first calendar
+year of each season and observation time 2026-12-30T14:00:00Z. Serialize the list
+with Python json.dumps, sort_keys=True, separators=(',', ':'), default ASCII
+escaping and a final LF. Check SHA-256 against `replay_sha256`. For each league
+pool all eligible samples, calculate each arm's squared probability errors
+against both teams scoring and total goals above 2.5, and mean absolute team
+error as in `recent_shooting.settle`. Average by fixture. No live history reads
+or model refits occur in MCP.
+
+`prospective` is opt-in. The operator must verify the original pre-kickoff
+receipts, supplied provenance and independent finals through the observation
+time before pinning a complete league batch. Use acquisition_storage.encoded
+with exactly version (si-recent-shooting-v1), competition (SP1 or I1), as_of
+(UTC ISO observation time) and rows (unmodified successful recent_shooting.settle
+outputs, one per fixture). Install under /etc/modelfc as sp1-recent-shooting.json
+or i1-recent-shooting.json with matching .sha256 replacing .json, same root-owned
+0440 and bare digest rules as the corner projections. MCP trusts operator
+verification of individual times and evidence. It validates the projection pin,
+schema, observation time and uniqueness, returning aggregates only. Missing,
+empty and invalid files give NOT_PROJECTED, NO_EVIDENCE and READ_FAILED
+respectively for that league. No collector or automatic installation is enabled.
