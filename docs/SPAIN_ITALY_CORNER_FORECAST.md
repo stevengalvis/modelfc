@@ -144,3 +144,45 @@ PYTHONPATH=src python3 -B -m modelfc.spain_italy_odds_binding --enabled \
   --discovery "$DISCOVERY" --discovery-sha256 "$DISCOVERY_SHA" \
   --review "$REVIEW" --review-sha256 "$REVIEW_SHA" --as-of "$EVALUATED_AT"
 ```
+
+## Private offline bookmaker comparison
+
+Use the original output of a successful durable capture and verify it against
+the private capture store before pinning the export. Hold any capture attempt
+with an uncertain write. Supply the discovery and review files described
+above, plus the original saved OddsPapi FanDuel fixture prices and their saved
+market metadata. Independently record SHA-256 pins for all five files, the
+original price retrieval time and the intended pre-kickoff evaluation time.
+Pins identify the reviewed bytes. Durability and source provenance depend on
+the trusted capture host and retained observations.
+
+```sh
+PYTHONPATH=src python3 -B -m modelfc.spain_italy_corner_comparison --enabled \
+  --capture "$CAPTURE" --capture-sha256 "$CAPTURE_SHA" \
+  --discovery "$DISCOVERY" --discovery-sha256 "$DISCOVERY_SHA" \
+  --review "$REVIEW" --review-sha256 "$REVIEW_SHA" \
+  --response "$RESPONSE" --response-sha256 "$RESPONSE_SHA" \
+  --metadata "$METADATA" --metadata-sha256 "$METADATA_SHA" \
+  --retrieved-at "$PRICE_RETRIEVED_AT" --as-of "$EVALUATED_AT"
+```
+
+The Python entry point is `modelfc.spain_italy_corner_comparison.compare`.
+Pass the same five inputs as bytes, a `pins` mapping keyed by their argument
+names, aware `retrieved_at` and `as_of` datetimes, and `enabled=True`.
+Both entry points default to `DISABLED` and skip evidence reads in that state.
+
+The capture completion must precede the original retrieval. Evaluation must
+be before kickoff and within 300 seconds of retrieval, inclusive. Price
+change timestamps are checked against retrieval and can precede it by more
+than 300 seconds. A full-time over/under pair from the same FanDuel market is
+required for each home and away team corner line from 3.5 through 6.5.
+Missing, stale, inactive, contradictory or ambiguous evidence holds the
+entire comparison. The command prints a `HOLD` record and exits 1 in that case.
+
+A successful command prints a deterministic, versioned `RESEARCH_ONLY` JSON
+record with the source pins, native and bookmaker-provider fixture identities,
+retrieval and evaluation times, and 16 comparison rows. Each row gives the
+frozen probability, the saved quote, the reciprocal decimal price normalized
+by the pair's total implied probability, and the frozen probability minus
+that no-vig market probability. Keep the output private. The entry point
+reads local files and writes only to stdout.
