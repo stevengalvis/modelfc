@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import threading
 from datetime import timedelta
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -19,7 +20,11 @@ from tests.test_pl_calendar import NOW
 class ResearchRunnerTests(unittest.TestCase):
     def setUp(self):
         self.data=fixture.PLHistoryTests();self.data.setUp()
-        self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
+        # Use private tmpfs fixtures for real O_TMPFILE publication on rootless
+        # runners whose overlay-backed default temp directory lacks support.
+        parent = '/dev/shm' if os.access('/dev/shm', os.W_OK | os.X_OK) else None
+        self.temp = tempfile.TemporaryDirectory(dir=parent)
+        self.addCleanup(self.temp.cleanup)
         self.root=Path(self.temp.name);self.registry=self.root/'registry';self.registry.mkdir(mode=0o700)
         self.a=self.root/'a';self.a.mkdir(mode=0o700)
         self.b=self.root/'b';self.b.mkdir(mode=0o700)
