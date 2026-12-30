@@ -5,7 +5,7 @@ import os
 import re
 from pathlib import Path
 
-from modelfc import research_performance as performance
+from modelfc import research_performance as performance, shooting_quality
 from modelfc.acquisition_storage import directory, encoded, fingerprint, read_file
 from modelfc.history_coverage import timestamp
 from modelfc.providers.oddspapi_saved_response import _json
@@ -159,11 +159,19 @@ def _projection():
 
 
 def _si_projection(competition):
+    return _pinned(competition, '-corner-quality')
+
+
+def _shooting_projection(competition):
+    return _pinned(competition, '-recent-shooting')
+
+
+def _pinned(competition, kind):
     """Read independently installed root-owned projection and its operator pin."""
     require(competition in ('SP1', 'I1'))
     fd = directory('/etc/modelfc')
     try:
-        name = competition.lower() + '-corner-quality'
+        name = competition.lower() + kind
         files = []
         for suffix, limit in (('.json', LIMIT), ('.sha256', 64)):
             try:
@@ -270,6 +278,8 @@ def read(state):
             missing.append([competition, 'CORNER', 'NOT_PROJECTED'])
         except Exception:
             missing.append([competition, 'CORNER', 'READ_FAILED'])
-    return dict(as_of=now.isoformat(), groups=groups, unavailable=missing,
-                scope='E1 corners and BTTS, E0, SP1 and I1 private corners. Other leagues and markets unsupported.',
-                interpretation='Frozen forecasts only. Correlated lines are not independent matches. No return or profit estimate.')
+    reader = _shooting_projection if Path(state) == Path('/var/lib/modelfc/state') else None
+    return dict(recent_shooting=shooting_quality.report(reader, now),
+                as_of=now.isoformat(), groups=groups, unavailable=missing,
+                scope='E1 corners and BTTS, E0, SP1 and I1 private corners. Separate SP1/I1 shooting comparison.',
+                interpretation='Main groups use frozen forecasts only. Correlated lines are not independent matches. No return or profit estimate.')
