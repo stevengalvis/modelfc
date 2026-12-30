@@ -97,6 +97,21 @@ class AutoSettlementTests(unittest.TestCase):
         self.assertEqual((group['cutoff'], group['settled_fixtures']), ('NEXT_DAY', 1))
         self.assertEqual(len(self.fixture.inspect()['events']), 2)
 
+    def test_pending_facts_cannot_be_silently_corrected(self):
+        self.start()
+        raw = json.loads(self.fixture.result(None, None))
+        raw.update(home_goals=1, away_goals=0)
+        pending = self.fixture.append(encoded(raw))
+        final = dict(raw, home_corners=3, away_corners=4)
+        for change in (dict(home_goals=2), dict(away_goals=1),
+                       dict(completed_at=(NOW + timedelta(hours=6, minutes=1)).isoformat())):
+            with self.subTest(change=change):
+                self.save(encoded(dict(final, **change)), previous=pending['event_sha256'])
+                self.assertEqual(self.execute()['counts']['HELD_RESULT_CONFLICT'], 1)
+                self.assertEqual(len(self.fixture.inspect()['events']), 1)
+        self.save(encoded(final), previous=pending['event_sha256'])
+        self.assertEqual(self.execute()['counts']['RECORDED'], 1)
+
     def test_invalid_missing_and_conflicting_receipts_hold(self):
         self.start()
         raw = self.fixture.result()

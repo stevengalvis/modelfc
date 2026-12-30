@@ -78,6 +78,14 @@ def _prepare_fixture(inbox, entry, rows, capture, intent, done, identity, observ
         return 'HELD_CHAIN_TIP_CONFLICT', None
     if tip and timestamp(receipt['retrieved_at']) < timestamp(tip['evidence']['retrieved_at']):
         return 'HELD_STALE_RECEIPT', None
+    # A later receipt may supply missing counts, but corrections require review.
+    for event in chain:
+        prior = event['evidence']
+        if timestamp(prior['completed_at']) != timestamp(receipt['completed_at']):
+            return 'HELD_RESULT_CONFLICT', None
+        for field in ('home_goals', 'away_goals'):
+            if prior[field] is not None and receipt[field] is not None and prior[field] != receipt[field]:
+                return 'HELD_RESULT_CONFLICT', None
     reason = 'Independently verified regulation-final corner receipt' if tip else None
     transition = dict(operation_id=operation, fixture=identity, candidate_sha256=done['candidate_sha256'],
                       kind='result', source_sha256=pin, previous=previous, reason=reason)
