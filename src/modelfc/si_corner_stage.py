@@ -80,7 +80,8 @@ def _preserve(previous, proposed):
         new = proposed.get(fid)
         if old['actual'] is not None:
             _require(new is not None and encoded(new) == encoded(old), 'SETTLED_ROW_CONFLICT')
-        elif new is not None:
+        else:
+            _require(new is not None, 'PENDING_ROW_MISSING')
             fields = ('id', 'kickoff', 'expected', 'probabilities', 'forecast_sha256')
             _require(encoded([old[key] for key in fields]) == encoded([new[key] for key in fields]),
                      'FORECAST_CONFLICT')

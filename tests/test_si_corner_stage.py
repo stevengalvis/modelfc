@@ -130,6 +130,20 @@ class StageTests(unittest.TestCase):
         self.stage_pin(self.save(pending), 'I1')
         self.assertEqual(len(list(self.stage.iterdir())), 4)
 
+    def test_pending_forecast_survives_omission_and_changed_reentry(self):
+        pending = self.report([row(settled=False)], holds={'1': 'RESULT_MISSING'})
+        self.stage_pin(self.save(pending))
+        for holds in ({}, {'1': 'CAPTURE_HELD'}):
+            omitted = self.report([], date='2025-01-03T00:00:00Z', holds=holds)
+            with self.assertRaisesRegex(ValueError, 'PENDING_ROW_MISSING'):
+                self.stage_pin(self.save(omitted))
+        later = '2025-01-04T00:00:00Z'
+        changed = dict(row(), forecast_sha256='c' * 64)
+        with self.assertRaisesRegex(ValueError, 'FORECAST_CONFLICT'):
+            self.stage_pin(self.save(self.report([changed], date=later)))
+        self.assertEqual(len(list(self.stage.iterdir())), 1)
+        self.assertEqual(self.stage_pin(self.save(self.report([row()], date=later)))['state'], 'STAGED')
+
     def test_private_paths_concurrent_replay_and_tamper(self):
         self.assertEqual(si_corner_stage.run('/missing', '/missing')['state'], 'DISABLED')
         pin = self.save(self.report([row()]))

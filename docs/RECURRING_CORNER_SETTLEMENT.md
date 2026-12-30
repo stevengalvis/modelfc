@@ -88,8 +88,8 @@ with its root ownership and mode-0440 requirements.
 
 Keep the staging directory and use it for subsequent cutoffs. The leagues
 advance independently. A later batch must retain each previously settled row
-byte for byte and preserve the forecast fields of any unresolved fixture
-carried forward from the previous batch. For either league, an exact replay of
+byte for byte and retain every pending fixture with its original forecast fields.
+Omission puts the batch on hold. For either league, an exact replay of
 the latest pinned report returns `EXISTING` after verifying the stored pair.
 A different report at the same cutoff, a stale cutoff, a damaged snapshot,
 or an invalid input returns `HOLD` and exits nonzero. Supply a cumulative
