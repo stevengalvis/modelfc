@@ -48,6 +48,15 @@ keep formatting separate.
 PYTHONPATH=src .venv/bin/python -B -m unittest -q tests.test_calendar_preflight
 ```
 
+## Private SP1/I1 shooting capture
+
+- Start at [the forward protocol](RECENT_SHOOTING.md) and
+  [offline command](../src/modelfc/si_shooting_capture.py).
+
+```bash
+PYTHONPATH=src PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.test_si_shooting_capture tests.test_recent_shooting -v
+```
+
 ## Reporting, API and UI
 
 - Start at [`research_performance.py`](../src/modelfc/research_performance.py): `read`;
