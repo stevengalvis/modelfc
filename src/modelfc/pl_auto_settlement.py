@@ -80,6 +80,8 @@ def _prepare_fixture(inbox, entry, rows, capture, intent, done, identity, observ
         return 'HELD_STALE_RECEIPT', None
     # A later receipt may supply missing counts, but corrections require review.
     for event in chain:
+        if event['transition']['kind'] == 'calendar':
+            continue
         prior = event['evidence']
         if timestamp(prior['completed_at']) != timestamp(receipt['completed_at']):
             return 'HELD_RESULT_CONFLICT', None

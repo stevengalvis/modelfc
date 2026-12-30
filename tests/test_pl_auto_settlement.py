@@ -97,6 +97,18 @@ class AutoSettlementTests(unittest.TestCase):
         self.assertEqual((group['cutoff'], group['settled_fixtures']), ('NEXT_DAY', 1))
         self.assertEqual(len(self.fixture.inspect()['events']), 2)
 
+    def test_pending_calendar_can_precede_verified_final_result(self):
+        self.start()
+        raw = self.fixture.result()
+        calendar, options = self.fixture.data.options()
+        options = {k: options[k] for k in ('contract_raw', 'reviewed_contract_sha256', 'competition', 'season_year')}
+        pending = self.fixture.append(calendar, 'calendar', options=options)
+        self.assertEqual(pending['state'], 'PENDING')
+        self.save(raw, previous=pending['event_sha256'])
+        self.assertEqual(self.execute()['counts']['RECORDED'], 1)
+        self.assertEqual(self.execute()['counts']['EXISTING'], 1)
+        self.assertEqual(len(self.fixture.inspect()['events']), 2)
+
     def test_pending_facts_cannot_be_silently_corrected(self):
         self.start()
         raw = json.loads(self.fixture.result(None, None))
