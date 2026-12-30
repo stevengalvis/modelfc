@@ -128,6 +128,31 @@ represents those source statuses. No cache is written or published.
 4. Separately audit E0 history/venue continuity and explicitly authorize any
    corner-only preparation. This draft cannot itself produce EPL picks.
 
-E1 parser/client/consumer behavior is unchanged. E1 `corner_refresh.py` already
-retains genuine HTTP-200 CSV provenance when `retain_result_evidence` is set;
-this work neither replaces that retention nor enables any E0 capture.
+## Optional E0 refresh evidence
+
+The existing baseline refresh can separately retain the E0 football-data.co.uk
+CSV response. The launcher reads `/etc/modelfc/pl-refresh-evidence.json`: an
+absent file or `{"enabled":false}` leaves retention off. A root-owned protected
+file containing exactly `{"enabled":true}` opts in. An invalid or unreadable
+control disables E0 retention and logs a sanitized warning; the ordinary refresh
+continues. This control is independent of E1 settlement and is not used by the
+E1-only morning dispatch. Source availability does not mean it is installed or
+enabled; no activation is performed here.
+
+The same scheduled GET supplies the original bytes, exact request and response
+URLs, HTTP status, request and retrieval times, and available Date, Last-Modified,
+ETag and Content-Type headers. There is no additional GET, redirect or retry.
+After normal CSV validation and publication, updated and unchanged responses can
+be retained under `history/data/corner-refresh/pl-result-evidence` as immutable
+private bundles. The E0 row's `result_evidence` contains `RETAINED` and the bundle
+`sha256`, or `REJECTED` if retention fails; a retention failure does not undo CSV
+publication. Invalid CSVs do not produce evidence. Retention cannot reconstruct
+the provenance of a previous CSV or infer timestamps from files or headers.
+
+For offline use, `modelfc.pl_refresh_evidence.load(state, pin, as_of=now)` returns
+`(metadata, raw_bytes)` after checking the pinned bundle, URL, timestamps and
+byte hash. The `state` is the `history/data/corner-refresh` directory and `now`
+is a timezone-aware observation time. Hashes bind bytes, not authenticity. This
+store has no settlement consumer, public access or pruning mechanism. The existing
+E1 evidence store and settlement control remain independent. The manual refresh
+CLI exposes the same opt-in as `--retain-pl-result-evidence`.
