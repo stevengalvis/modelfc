@@ -73,3 +73,48 @@ completeness or infer cross-season aliases.
   exit zero.
 - Invalid inputs or computation failures produce a nonzero exit and no JSON.
   The command writes a fixed rejection diagnostic to standard error.
+
+## Private durable capture
+
+`modelfc.spain_italy_corner_capture.capture` is a separate Python-only,
+explicitly enabled wrapper around `consume`. It has no scheduler, provider client,
+public ledger, or activation path. Supply the same `Evidence`, fixture ID,
+native bytes, pin, receipt and quarantine option as the consumer, plus
+`store_dir` and `enabled=True`. With the default `enabled=False` it does not
+open the store or run the model. The store must already exist at an absolute,
+trusted path, be owned by the current user and have mode `0700`. Reserve one
+private store per capture attempt; it is not a shared fixture registry.
+
+```python
+from modelfc.spain_italy_corner_capture import capture
+
+result = capture(store_dir, evidence, fixture_id, native=native_bytes,
+                 native_sha256=native_pin, native_retrieved_at=native_receipt,
+                 enabled=True)
+```
+
+An exclusive nonblocking directory lock serializes each store. The immutable
+claim binds competition, fixture, season, all supplied source bytes, pins and
+receipts, options, model configuration and implementation hashes. The payload
+retains the consumer's exact canonical JSON bytes, including its evidence pin,
+model-input hash, actual league and venue observation counts and skip reasons.
+The receipt binds the payload after file and directory fsync; a separate
+completion record binds the receipt and records the host clock after its file
+and directory fsync. `PAYLOAD_DURABLE_PRE_KICKOFF` requires both those writes
+to have completed strictly before kickoff. `SKIPPED` preserves a timely
+insufficient-history result without a prediction; `LATE_EXCLUDED` is never a
+prematch capture, including when a write finishes exactly at kickoff. The
+completion record itself attests the earlier payload and receipt writes, not its
+own completion time. Timing depends on the trusted host clock and caller-supplied
+source receipt times; neither authenticates the provider.
+
+An identical request replays the stored bytes without recomputation or a new
+clock observation, even after kickoff. Changed input, fixture, model or code
+conflicts. An incomplete store stays `INCOMPLETE` and no missing observation is
+reconstructed. A `CaptureWriteUncertain` exception means **hold the attempt**:
+inspect the same store and do not automatically retry, even if a complete record
+is visible. A failure during the first claim write may leave no visible file,
+so the caller must retain that hold outside the store; an empty directory alone
+cannot prove no write was attempted. Clock rollback after writing also produces
+this hold. Recovery or a new attempt requires separate operator review. Nothing
+here authorizes provider calls, live use, scheduling or publication.
