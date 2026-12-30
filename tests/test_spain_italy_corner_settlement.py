@@ -2,6 +2,7 @@
 from dataclasses import replace
 from datetime import timedelta, timezone
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -17,7 +18,10 @@ from tests.test_spain_italy_corner_forecast import NOW, setup
 
 class SettlementTests(unittest.TestCase):
     def make_capture(self, code='SP1', *, late=False, skip=False, now=NOW):
-        temp = TemporaryDirectory()
+        # Use private tmpfs fixtures for real O_TMPFILE publication on rootless
+        # runners whose overlay-backed default temp directory lacks support.
+        parent = '/dev/shm' if os.access('/dev/shm', os.W_OK | os.X_OK) else None
+        temp = TemporaryDirectory(dir=parent)
         self.addCleanup(temp.cleanup)
         path = Path(temp.name)
         kwargs = dict(count=10, older_rows=False) if skip else {}

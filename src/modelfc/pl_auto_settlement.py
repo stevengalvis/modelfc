@@ -28,12 +28,17 @@ def _pin(value):
 
 def _plan(raw, pin):
     require(fingerprint(raw) == pin, 'SETTLEMENT_PLAN_PIN_MISMATCH')
-    plan = _json(raw)
+    return _validate_plan(_json(raw), staged=True)
+
+
+def _validate_plan(plan, *, staged):
     require(type(plan) is dict)
     common = {
-        'purpose', 'registry', 'stage_dir', 'operation_id', 'candidate_sha256',
+        'purpose', 'registry', 'operation_id', 'candidate_sha256',
         'durability_sha256', 'selected_day', 'next_day',
     }
+    if staged:
+        common.add('stage_dir')
     observed = plan.get('purpose') == pl_observed_settlement.PURPOSE
     require(set(plan) == common | (
         {'state', 'refresh_sha256', 'previous'} if observed else {'receipts'}))
@@ -113,8 +118,7 @@ def _prepare_fixture(inbox, entry, rows, capture, intent, done, identity, observ
     return 'RECORDED', event
 
 
-def _settle(inbox, store, stage, plan, *, require_complete=False):
-    rows = runner._inventory(store)
+def _capture_scope(rows, plan):
     operation = plan['operation_id']
     intent = rows.get(runner._name('intent', operation))
     done = rows.get(runner._name('done', operation))
@@ -134,6 +138,20 @@ def _settle(inbox, store, stage, plan, *, require_complete=False):
     entries = plan['previous'] if csv_plan else plan['receipts']
     require(set(entries) <= {fixture['provider_fixture_id'] for fixture in fixtures},
             'SETTLEMENT_UNKNOWN_FIXTURE')
+    return intent, done, result
+
+
+def _check_fixture_scope(identity, day):
+    require(identity['competition'] == 'E0' and identity['provider'] == 'football-data.org'
+            and timestamp(identity['kickoff_utc']).astimezone(LONDON).date().isoformat() == day,
+            'SETTLEMENT_FIXTURE_SCOPE_MISMATCH')
+
+
+def _settle(inbox, store, stage, plan, *, require_complete=False):
+    rows = runner._inventory(store)
+    intent, done, result = _capture_scope(rows, plan)
+    csv_plan = plan['purpose'] == pl_observed_settlement.PURPOSE
+    entries = plan['previous'] if csv_plan else plan['receipts']
     directories = {(info.st_dev, info.st_ino)
                    for info in (os.fstat(inbox.fd), os.fstat(store.fd), os.fstat(stage.fd))}
     require(len(directories) == 3 and not any(
@@ -145,13 +163,11 @@ def _settle(inbox, store, stage, plan, *, require_complete=False):
         require(not Path(plan['stage_dir']).resolve().is_relative_to(Path(plan['state']).resolve()),
                 'SETTLEMENT_DIRECTORY_OVERLAP')
         evidence = pl_observed_settlement.load(
-            plan['state'], plan['refresh_sha256'], options, observed)
+            plan['state'], plan['refresh_sha256'], intent['request']['options'], observed)
     pending = {}
     counts = {}
-    for identity in fixtures:
-        require(identity['competition'] == 'E0' and identity['provider'] == 'football-data.org'
-                and timestamp(identity['kickoff_utc']).astimezone(LONDON).date().isoformat() == day,
-                'SETTLEMENT_FIXTURE_SCOPE_MISMATCH')
+    for identity in intent['fixtures']:
+        _check_fixture_scope(identity, plan['selected_day'])
         if csv_plan:
             state, event = pl_observed_settlement.prepare_fixture(
                 evidence, plan, rows, result, intent, done, identity, observed)

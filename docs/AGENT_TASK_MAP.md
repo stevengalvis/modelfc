@@ -68,6 +68,16 @@ PYTHONPATH=src .venv/bin/python -B -m unittest -q tests.test_calendar_preflight
 PYTHONPATH=src .venv/bin/python -B -m unittest -q tests.test_research_performance
 ```
 
+## Recurring corner settlement
+
+- Start at [the offline planner](RECURRING_CORNER_SETTLEMENT.md) and
+  [its entry point](../src/modelfc/recurring_corner_settlement.py).
+- Focused regression covers the planner and the existing SP1/I1 contract.
+
+```bash
+PYTHONPATH=src PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.test_recurring_corner_settlement tests.test_spain_italy_corner_settlement -v
+```
+
 ## Deployment validation
 
 - Start at [`deploy_main.py`](../ops/vps/deploy_main.py): `test_admission_window`,
