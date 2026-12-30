@@ -14,20 +14,56 @@ league and provider fixture ID. Record exclusions separately. Do not use
 these outputs for recommendations. Historical CSV corrections can differ
 from the bytes available at kickoff.
 
-Use the same inputs as the saved Spain and Italy goals consumer. Call
-`capture(store, evidence, fixture_id, native=raw, native_sha256=pin,
-native_retrieved_at=at, enabled=True)` on the local fixture day before kickoff.
-The optional reviewed quarantine argument passes through to the consumer.
-Use a dedicated owner-only absolute directory (0700, Linux unnamed-file
-support). The pair contains the baseline and challenger with the same cutoff.
-Both use only previous local dates. A missing shot field, invalid input,
-ambiguous venue window or zero league denominator rejects the pair.
+Run the offline command on the local fixture day before kickoff. With no
+`--enabled` flag it returns `DISABLED` and exits without opening inputs or
+storage. The enabled command requires `SUPPLIED` provenance and the reviewed
+football-data.org fixture ID, kickoff and mapped history names for both teams.
+Use the same saved native calendar, normalized calendar, mapping and
+current-season history as the Spain and Italy goals consumer. Supply hashes
+from the reviewed bundle and original retrieval timestamps. Review provenance
+and identity independently of the command. Hashes alone do not authenticate
+sources.
 
-Retain the exact returned receipt and receipt_sha256 independently. The
-receipt records observation of durable forecast bytes before kickoff. On any
-exception hold the pair, preserve evidence and never backfill or overwrite it.
-A repeated freeze with another timestamp will conflict. Verify original input
-provenance independently. Hashes alone do not authenticate sources.
+```bash
+PYTHONPATH=src python3 -m modelfc.si_shooting_capture --enabled \
+  --store "$PRIVATE_STORE" --competition "$COMPETITION" \
+  --season-year "$SEASON_START_YEAR" --selected-day "$LOCAL_DAY" \
+  --fixture-id "$FIXTURE_ID" --home "$HOME_HISTORY_NAME" \
+  --away "$AWAY_HISTORY_NAME" --kickoff "$REVIEWED_KICKOFF" \
+  --provenance SUPPLIED \
+  --native "$NATIVE_FILE" --native-sha256 "$NATIVE_SHA256" \
+  --native-retrieved-at "$NATIVE_RETRIEVED_AT" \
+  --calendar "$CALENDAR_FILE" --calendar-sha256 "$CALENDAR_SHA256" \
+  --mapping "$MAPPING_FILE" --mapping-sha256 "$MAPPING_SHA256" \
+  --history "$HISTORY_FILE" --history-sha256 "$HISTORY_SHA256" \
+  --history-retrieved-at "$HISTORY_RETRIEVED_AT"
+```
+
+Use absolute file paths and a dedicated, existing, owner-only absolute
+directory (0700, Linux unnamed-file support). Use this directory exclusively
+through the command for forward captures. Keep the directory and its path
+stable for the duration of a run. History uses a canonical filename such as
+`SP1_2627.csv`. Kickoff and both retrieval times need explicit timezones.
+Use `--quarantine-rayo-athletic` only with the independently reviewed
+SP1 cancellation bundle. The command delegates to `recent_shooting.capture`
+to freeze the baseline and challenger together using only previous local dates.
+A missing shot field, invalid input, ambiguous venue window or zero league
+denominator rejects the pair.
+
+Retain the returned `receipt` and `receipt_sha256` independently. A completed
+capture records that both the pair and receipt were durable before kickoff.
+Rerunning with the same pinned bytes, identity, retrieval times and options
+in the same store verifies and returns the original pair and receipt, even
+after kickoff. A conflict, incomplete attempt, unverifiable record or missed
+cutoff returns `HELD` with a nonzero exit status. Preserve the store and the
+failure, especially if storage failed while writing the completion record.
+Inspect that same store before any further use of the affected fixture.
+Never backfill the capture or retry it in another store.
+
+Only score independently retained successful command outputs. Command pairs
+bind the request hash and require a matching claim, a matching pre-kickoff
+completion and no hold at settlement. Never recover a rejected receipt from disk.
+Legacy direct captures without a command claim keep their existing contract.
 
 For a separately verified regulation final use the canonical result bytes
 from the Spain and Italy goal settlement contract. Call

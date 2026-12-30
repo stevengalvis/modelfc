@@ -6,6 +6,12 @@
     "expiry": "2027-03-01"
   },
   {
+    "file": "src/modelfc/si_shooting_capture.py",
+    "reason": "Offline prospective capture command documented in docs/RECENT_SHOOTING.md.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
     "file": "src/modelfc/spain_italy_corner_comparison.py",
     "reason": "Offline saved-price comparison documented in docs/SPAIN_ITALY_CORNER_FORECAST.md.",
     "owner": "stevengalvis",
