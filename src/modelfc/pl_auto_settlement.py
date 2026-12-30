@@ -113,7 +113,7 @@ def _prepare_fixture(inbox, entry, rows, capture, intent, done, identity, observ
     return 'RECORDED', event
 
 
-def _settle(inbox, store, stage, plan):
+def _settle(inbox, store, stage, plan, *, require_complete=False):
     rows = runner._inventory(store)
     operation = plan['operation_id']
     intent = rows.get(runner._name('intent', operation))
@@ -163,6 +163,8 @@ def _settle(inbox, store, stage, plan):
         if event is not None:
             pending[runner._name('event', event['event_sha256'])] = event
 
+    if require_complete:
+        require(set(counts) <= {"RECORDED", "EXISTING"}, "INCOMPLETE_REFRESH_SETTLEMENT")
     proposed = {**rows, **pending}
     require(len(proposed) <= runner.MAX_RECORDS, 'RESEARCH_REGISTRY_CAPACITY')
     projection = model_performance._project_epl_records(proposed, observed, stable=True)
