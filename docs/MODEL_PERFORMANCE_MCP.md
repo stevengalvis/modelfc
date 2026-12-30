@@ -51,3 +51,26 @@ Read bookmaker_performance.prospective_trial. The start is inclusive by immutabl
 Within each E1 market, compare Best Value, Higher Probability and the subset of Best Value whose decisive probability is at least 50% and strictly below 65%. BTTS uses the selected side probability. No replacement is chosen when the first pick misses the band. Strategy groups overlap. Never sum them. Track unique fixtures, pending and settled counts, simulated one-unit ROI and paired Brier and log loss separately. Review after 100 settled picks in the filtered group per market as an operational checkpoint only. Do not automatically change production based on a positive result.
 
 Calibration uses decisive outcomes only. Positive overprediction_pp means average predicted probability exceeded observed win rate. For matched later pairs, compare entry and later proxies using the same entry payout. Fair probability change is later minus entry in percentage points. An unchanged fair probability can still give a negative proxy because the entry price includes margin. The final-hour split refers to the later snapshot. These comparisons are descriptive and coverage may be selective.
+
+## E1 Best Value corner filters v1
+
+Read `bookmaker_performance.corner_trial`. The inclusive cutoff is 2026-12-31 00:00 UTC
+by original publication. Earlier picks informed the design and stay out of the forward test.
+Use the already validated first Best Value team corner pick for each team. Never substitute
+another pick. Compare all eligible picks with four overlapping subsets.
+
+* Under 3.5 on either team
+* Away team unders at any line
+* Away team under 3.5
+* Either direction on either team from 3.5 through 6.5 inclusive
+
+Never add groups. Track settled count and distinct fixtures alongside one-unit simulated ROI
+(pushes included) and paired Brier and log loss against the no-vig book (wins and losses only).
+A positive return alone does not establish better forecasts. These are exploratory comparisons.
+No automatic promotion, staking, new capture, timer or model call.
+
+The evidence digest binds the version, cutoff, sorted publication IDs, validated record hashes,
+outcomes and profits. Compare digests only for successful TRACKING reports. Unchanged evidence
+can skip narrative review. A settlement correction changes the digest. SCHEDULED precedes the
+cutoff, NO_PICKS means no eligible records, and READ_FAILED means evidence is unavailable.
+Version any rule changes separately. The existing probability trial and EPL review are independent.
