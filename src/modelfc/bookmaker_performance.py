@@ -93,6 +93,21 @@ def _calibration(pairs):
     return dict(model=model, bookmaker=book, observed=actual, overprediction_pp=100*(model-actual))
 
 
+def _edge_band(offer):
+    if "no_vig_probability_edge" not in offer:
+        return "unavailable"
+    edge = offer["no_vig_probability_edge"]
+    if type(edge) not in (int, float) or not -1 <= edge <= 1:
+        raise ValueError("INVALID_NO_VIG_EDGE")
+    if edge < 0:
+        return "below_0"
+    if edge < .05:
+        return "0_to_below_5"
+    if edge < .10:
+        return "5_to_below_10"
+    return "10_plus"
+
+
 def _group(rows, now, cache, state):
     result = pub._summary(rows)
     if not result["settled"]:
@@ -100,6 +115,9 @@ def _group(rows, now, cache, state):
     pairs, later = [], []
     failed = False
     bands = defaultdict(list)
+    edge_bands = {name: [] for name in ("below_0", "0_to_below_5", "5_to_below_10", "10_plus")}
+    has_corner_edges = False
+    later_supported = not rows or rows[0]["offer"]["competition"] != "E0"
     for row in rows:
         offer = row["offer"]
         p = _selection_probability(offer)
@@ -107,7 +125,10 @@ def _group(rows, now, cache, state):
         if row["result"] in ("WIN", "LOSS"):
             pairs.append((p, q, int(row["result"] == "WIN")))
         bands["below_50" if p < .5 else "50_to_below_65" if p < .65 else "65_plus"].append(row)
-        if failed:
+        if offer["market_type"] == "TEAM_TOTAL" and offer["competition"] in ("E0", "E1"):
+            edge_bands.setdefault(_edge_band(offer), []).append(row)
+            has_corner_edges = True
+        if failed or not later_supported:
             continue
         try:
             movement = _later(row, now, cache, state)
@@ -126,6 +147,13 @@ def _group(rows, now, cache, state):
                   later_status="READ_FAILED" if failed else "OBSERVED" if later else "NO_COMPARABLE_PAIR",
                   mean_clv_proxy=math.fsum(v[0] for v in later)/len(later) if later else None,
                   mean_seconds_before_kickoff=math.fsum(v[1] for v in later)/len(later) if later else None)
+    if not later_supported:
+        result.update(later_status="UNSUPPORTED", later_pairs=None, movement_detail=None)
+    if has_corner_edges:
+        result["by_no_vig_edge_pp"] = {name: pub._summary(items) for name, items in edge_bands.items()}
+        for stats in result["by_no_vig_edge_pp"].values():
+            if not stats["settled"]:
+                stats["profit_units"] = None
     return result
 
 
@@ -238,5 +266,5 @@ def read(state):
     return dict(as_of=now.isoformat(), groups=groups, unavailable=unavailable, prospective_trial=trial,
                 corner_trial=corner_trial,
                 scope="Validated picks only. Published and independent strategies overlap. Never sum across groups.",
-                scoring="Same decisive picks vs no-vig book. Positive improvement favors model. Simulated one-unit ROI includes pushes.",
-                movement="Later saved same-book pre-match pair, possibly old, conditional on no push. No confirmed close. Entry decimal from American odds times later fair probability minus one. E0 unsupported.")
+                scoring="Same decisive picks vs no-vig book. Positive improvement favors model. Simulated one-unit ROI includes pushes. Edge bands use the frozen no-vig probability edge in percentage points.",
+                movement="Later saved same-book pre-match pair, possibly old, conditional on no push. No confirmed close. Entry decimal from American odds times later fair probability minus one. E0 later-price evidence is unsupported.")
