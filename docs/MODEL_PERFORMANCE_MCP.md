@@ -106,3 +106,28 @@ verification of individual times and evidence. It validates the projection pin,
 schema, observation time and uniqueness, returning aggregates only. Missing,
 empty and invalid files give NOT_PROJECTED, NO_EVIDENCE and READ_FAILED
 respectively for that league. No collector or automatic installation is enabled.
+
+### Private EPL team corner prices
+
+Call `current_corner_value` with no arguments. Top-level offers and status
+still refer to the Championship. Read `epl.status` and `epl.offers` for up to
+three unexpired private FanDuel candidates across the seven-match review.
+Rank is descending hypothetical net profit per unit, then no-vig edge,
+probability, decimal odds, lower line, direction and team. The collector
+selects at most one per team. These are research estimates.
+
+`epl.fixtures[].snapshot_prices` shows both prices, model probabilities and
+no-vig probabilities at capture. `snapshot_offers` preserves the ranking at
+decision time. Neither is a current recommendation. Check each expiry again
+before use. V1 expires 15 minutes after the oldest change, V2 five minutes
+after retrieval, both capped at kickoff. The separate audit cannot supply
+picks. NOT_CONFIGURED means no production review plan, NOT_CAPTURED means no
+saved report, READ_FAILED means inaccessible or inconsistent evidence.
+NO_FRESH_PAIRS, NO_QUALIFYING_OFFER and EXPIRED return empty current lists.
+
+The MCP runtime must already have read access to the protected
+`/etc/modelfc/epl-private-review.json` and the private capture and provider
+stores. The trusted collector supplies market mappings, qualification and
+the decision. The reader verifies the plan, linked receipts, paired prices
+and model values without fetching odds, loading the full dictionary,
+changing files or rerunning selection. No raw payload or paths are returned.
