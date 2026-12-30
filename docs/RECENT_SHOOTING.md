@@ -65,12 +65,47 @@ bind the request hash and require a matching claim, a matching pre-kickoff
 completion and no hold at settlement. Never recover a rejected receipt from disk.
 Legacy direct captures without a command claim keep their existing contract.
 
-For a separately verified regulation final use the canonical result bytes
-from the Spain and Italy goal settlement contract. Call
-`settle(store, receipt, receipt_sha256, result_raw, result_sha256=pin,
-season=season_start_year, enabled=True)`. This reads the frozen values and
-returns both scores without refitting. Preserve the result pin. Replaying
-the same result must not create another statistical sample.
+## Offline settlement
+
+Prepare one JSON manifest per competition. Pin its saved bytes after reviewing
+the fixture identities, capture outputs and result sources. The manifest has
+three fields:
+
+- `competition` is `SP1` or `I1`.
+- `as_of` is an explicit timezone-aware cutoff at or before the current time.
+- `entries` is a nonempty array. Each entry contains the string `fixture_id`,
+  integer `season_year`, retained `receipt` object and `receipt_sha256`,
+  `result_file` basename in the manifest directory, and `result_sha256`.
+
+Use the canonical regulation final bytes from the Spain and Italy goal
+settlement contract. Supply the verified actual `completed_at` and original
+`retrieved_at`, both with timezones. Leave a fixture pending when its actual
+completion time is unavailable. A kickoff offset, a finished-state receipt
+time or the current time cannot establish completion. Include only results
+retrieved by the cutoff. Keep this bundle and the original private capture
+store separate from synthetic fixtures.
+
+```bash
+PYTHONPATH=src python3 -m modelfc.si_shooting_settlement --enabled \
+  --store "$PRIVATE_STORE" --manifest "$ABSOLUTE_MANIFEST_PATH" \
+  --manifest-sha256 "$REVIEWED_MANIFEST_SHA256"
+```
+
+The command reads both predictions from the verified capture and calls
+`recent_shooting.settle` for scoring. Success writes canonical projection
+bytes to stdout with `version`, `competition`, `as_of` and `rows`. Treat each
+projection as a complete snapshot of its manifest. Retain the manifest and
+its pins. Exact repetitions produce one row per fixture, ordered by fixture
+ID, and replaying the same evidence produces byte-identical output. To expand
+a snapshot, include its retained evidence in the next reviewed manifest so
+conflicting versions of a fixture will be detected. Never append projection
+rows from multiple runs.
+
+Missing, invalid or conflicting evidence holds the batch and returns `HELD`
+on stderr with a nonzero exit status and empty stdout. Resolve exclusions in
+the reviewed manifest before intentionally building a different snapshot.
+Without `--enabled` the command returns `DISABLED` before accessing inputs.
+The command reads the private store and saved bundle and writes no files.
 
 ## Historical comparison
 
