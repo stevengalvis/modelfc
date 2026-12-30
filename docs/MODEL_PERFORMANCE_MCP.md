@@ -2,9 +2,9 @@
 
 Call `model_performance` with no arguments on the private research server. No snapshot, network request, provider credits or mutable state are required. The factory server tracks worker health separately.
 
-Read each group independently. E1 corners and both teams to score use the existing validated performance ledger and earliest eligible capture per fixture. E0 corners use separate same-day and next-day cohorts. Other competitions and markets have no supported evidence source yet. Check evidence_at on E0 for the last operator refresh. Missing, unreadable or unprojected evidence is reported separately. An unsettled cohort has no accuracy score.
+Read each group independently. E1 corners and both teams to score use the existing validated performance ledger and earliest eligible capture per fixture. E0 corners use separate same-day and next-day cohorts. SP1 and I1 corners use separate optional operator-pinned projections. Other competitions and markets have no supported evidence source yet. Check evidence_at on E0 for the last operator refresh. Missing, unreadable or unprojected evidence is reported separately. An unsettled cohort has no accuracy score.
 
-Count unique settled fixtures before interpreting Brier score, log loss, calibration or team corner error. Lower Brier and log loss are better on comparable predictions. E0 uses eight correlated team over probabilities per fixture at lines 3.5 through 6.5. The mix of lines differs from E1. Compare with a baseline on identical targets before inferring predictive skill. This tool measures forecast quality only. It cannot establish quote availability, execution, returns or profitability.
+Count unique settled fixtures before interpreting Brier score, log loss, calibration or team corner error. Lower Brier and log loss are better on comparable predictions. E0, SP1 and I1 use eight correlated team over probabilities per fixture at lines 3.5 through 6.5. The mix of lines differs from E1. Compare with a baseline on identical targets before inferring predictive skill. This tool measures forecast quality only. It cannot establish quote availability, execution, returns or profitability.
 
 ## Optional E0 projection
 
@@ -13,6 +13,23 @@ For saved independently verified result receipts, see [offline private EPL corne
 Keep the registry and capture stores private. Use a reviewed release compatible with the capture contracts in an offline operator session. Pass the previously verified registry path and pinned RegistryAuthority from the capture operation to `modelfc.model_performance.project_epl(registry, authority)`. Never derive trusted pins from an unverified directory. This validates the capture receipts and result chains. Only verified FINAL outcomes are scored.
 
 Review the returned canonical bytes, fixture counts, cohort cutoffs and settlement counts against the operator ledger. Stage the exact bytes without a trailing newline as a root-owned regular file with group modelfc-runtime and mode 0440, then atomically rename within /etc/modelfc to epl-model-quality.json. Verify readability under the service identity. Rebuild after captures, corrections and settlements. Only the production state root reads this projection. No timer is installed.
+
+## Optional SP1 and I1 projections
+
+An operator independently verifies the frozen forecasts, fixture identities and final corner results before preparing each league's projection. The reader validates the projection's schema and operator pin; it does not fetch, reconstruct or verify the underlying forecast and result evidence. The row hashes are provenance references, not proof that the included values match those sources. Do not infer capture timing or finality from this report alone.
+
+Encode each projection using `modelfc.acquisition_storage.encoded` with exactly the top-level keys `version`, `competition`, and `rows`: version is `si-corners-v1`, competition is `SP1` or `I1`, and rows is a list. Each row has exactly:
+
+- `id`: a unique nonempty string within that league, at most 256 characters.
+- `kickoff`: UTC ISO timestamp with seconds and `Z` or `+00:00`.
+- `expected`: two finite numbers from 0 to 1000, home then away mean corners.
+- `probabilities`: eight numbers from 0 to 1, home overs at 3.5, 4.5, 5.5, 6.5 followed by away overs in the same order. Each side's probabilities must be nonincreasing as the line rises.
+- `actual`: null if pending, otherwise two integer counts from 0 to 1000, home then away; settled kickoff must be strictly before read time.
+- `forecast_sha256`: lowercase 64-character hexadecimal source reference; `result_sha256` is the same format for a result and null when pending.
+
+Review the canonical bytes and counts against the verified sources. Install each league independently as root-owned regular files, group modelfc-runtime, mode 0440, under `/etc/modelfc`: `sp1-corner-quality.json` and `sp1-corner-quality.sha256`, or `i1-corner-quality.json` and `i1-corner-quality.sha256`. The pin file is exactly the lowercase SHA-256 hex digest of the corresponding JSON bytes, without whitespace or a newline. Stage and atomically rename files within the directory; a read between the two replacements can fail closed until they match. Only the production state root reads these files. No timer or activation is installed.
+
+An absent pair reports `NOT_PROJECTED`, an empty valid projection reports `NO_EVIDENCE`, and an incomplete, mismatched, malformed or unsafe pair reports `READ_FAILED` for that league. Another league's valid group remains available. Probability sample counts cover eight targets per settled fixture; team count errors cover two counts per settled fixture. Log loss follows the existing score's probability clipping at 1e-15. Pending past kickoffs are unresolved; future kickoffs are upcoming. Updates and corrections require a newly reviewed projection and pin.
 
 ## Release rotation
 

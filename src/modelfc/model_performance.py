@@ -12,6 +12,7 @@ from modelfc.providers.oddspapi_saved_response import _json
 
 LIMIT = 1024 * 1024
 VERSION = 'epl-corner-quality-v1'
+SI_VERSION = 'si-corners-v1'
 
 
 def require(ok):
@@ -157,6 +158,79 @@ def _projection():
         os.close(fd)
 
 
+def _si_projection(competition):
+    """Read independently installed root-owned projection and its operator pin."""
+    require(competition in ('SP1', 'I1'))
+    fd = directory('/etc/modelfc')
+    try:
+        name = competition.lower() + '-corner-quality'
+        files = []
+        for suffix, limit in (('.json', LIMIT), ('.sha256', 64)):
+            try:
+                files.append(read_file(fd, name + suffix, limit, owner=0, mode=0o440))
+            except FileNotFoundError:
+                files.append(None)
+        raw, pin = files
+        if raw is None and pin is None:
+            raise FileNotFoundError
+        require(raw is not None and pin is not None
+                and re.fullmatch(b'[0-9a-f]{64}', pin) is not None
+                and fingerprint(raw).encode('ascii') == pin)
+        return raw
+    finally:
+        os.close(fd)
+
+
+def _si(raw, competition, now):
+    """Validate a canonical, already pinned projection before returning aggregates."""
+    require(competition in ('SP1', 'I1') and len(raw) <= LIMIT)
+    data = _json(raw)
+    require(type(data) is dict and encoded(data) == raw
+            and set(data) == {'version', 'competition', 'rows'}
+            and data['version'] == SI_VERSION and data['competition'] == competition
+            and type(data['rows']) is list)
+    rows = []
+    seen = set()
+    for item in data['rows']:
+        require(type(item) is dict and set(item) == {
+            'id', 'kickoff', 'expected', 'probabilities', 'actual', 'forecast_sha256', 'result_sha256'})
+        fid = item['id']
+        require(type(fid) is str and 0 < len(fid) <= 256 and fid not in seen)
+        seen.add(fid)
+        kickoff_text = item['kickoff']
+        require(type(kickoff_text) is str and re.fullmatch(
+            r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|\+00:00)', kickoff_text))
+        kickoff = timestamp(kickoff_text)
+        actual, expected, probs = (item[k] for k in ('actual', 'expected', 'probabilities'))
+        require(type(expected) is list and len(expected) == 2
+                and all(type(x) in (float, int) and 0 <= x <= 1000 for x in expected)
+                and type(probs) is list and len(probs) == 8
+                and all(type(p) in (float, int) and 0 <= p <= 1 for p in probs)
+                and type(item['forecast_sha256']) is str
+                and re.fullmatch('[0-9a-f]{64}', item['forecast_sha256']))
+        require(all(probs[base+i] >= probs[base+i+1] for base in (0, 4) for i in range(3)))
+        settled = actual is not None
+        if settled:
+            require(type(actual) is list and len(actual) == 2 and kickoff < now
+                    and all(type(x) is int and 0 <= x <= 1000 for x in actual)
+                    and type(item['result_sha256']) is str
+                    and re.fullmatch('[0-9a-f]{64}', item['result_sha256']))
+        else:
+            require(item['result_sha256'] is None)
+        targets = [dict(decisive_probability=p, result=None if not settled else
+                        'WIN' if actual[i//4] > 3.5+i%4 else 'LOSS') for i, p in enumerate(probs)]
+        rows.append(dict(selected_for_metrics=True,
+                         status='SETTLED' if settled else 'UPCOMING' if kickoff > now else 'UNRESOLVED',
+                         expected_home_corners=expected[0], expected_away_corners=expected[1],
+                         probabilities=targets, result=dict(home_corners=actual[0], away_corners=actual[1])
+                         if settled else None))
+    if not rows:
+        return []
+    return [dict(performance._summary(rows, 'CORNER'), competition=competition,
+                 cutoff='OPERATOR_PINNED', probability_unit='team-over-at-four-half-lines',
+                 evidence='OPERATOR_PROJECTION')]
+
+
 def read(state):
     now = datetime.now(timezone.utc)
     groups = []
@@ -184,6 +258,18 @@ def read(state):
         missing.append(['E0','CORNER','NOT_PROJECTED'])
     except Exception:
         missing.append(['E0','CORNER','READ_FAILED'])
+    for competition in ('SP1', 'I1'):
+        try:
+            if Path(state) != Path('/var/lib/modelfc/state'):
+                raise FileNotFoundError
+            projected = _si(_si_projection(competition), competition, now)
+            groups.extend(projected)
+            if not projected:
+                missing.append([competition, 'CORNER', 'NO_EVIDENCE'])
+        except FileNotFoundError:
+            missing.append([competition, 'CORNER', 'NOT_PROJECTED'])
+        except Exception:
+            missing.append([competition, 'CORNER', 'READ_FAILED'])
     return dict(as_of=now.isoformat(), groups=groups, unavailable=missing,
-                scope='E1 corners and BTTS, E0 private corners. Other leagues and markets unsupported.',
+                scope='E1 corners and BTTS, E0, SP1 and I1 private corners. Other leagues and markets unsupported.',
                 interpretation='Frozen forecasts only. Correlated lines are not independent matches. No return or profit estimate.')
