@@ -144,6 +144,12 @@
     "expiry": "2027-03-01"
   },
   {
+    "file": "src/modelfc/recurring_corner_settlement.py",
+    "reason": "Offline operator command documented in docs/RECURRING_CORNER_SETTLEMENT.md.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
     "file": "src/modelfc/spain_italy_corner_capture.py",
     "reason": "docs/SPAIN_ITALY_CORNER_FORECAST.md documents the offline private capture function.",
     "owner": "stevengalvis",
