@@ -98,3 +98,44 @@ bounds when the final was observed. The event carries the CSV envelope and file
 hashes, the matched row, and the original candidate and durability bindings.
 The private quality snapshot uses its corner counts. Replay of the same
 observation retains the original event and snapshot.
+
+## Optional post-refresh consumer for private MCP
+
+This command is disabled by default. It has no network client. Never run it
+from a mutable deployment as root. Use a separately reviewed root-owned copy
+of the release and its isolated interpreter with no network access. Run only
+after the existing baseline refresh has exited. Leave the original refresh,
+morning selection and any experiment units independent of its exit status.
+
+For a single approved operation, create a root-owned 0600 control.json in
+a separate 0700 inbox. Pin its exact bytes in the operator service. Include
+only these four fields.
+
+* `plan` is the reviewed observed CSV plan above without refresh_sha256.
+  Use /var/lib/modelfc/history/data/corner-refresh for state.
+* `refresh_identity` is the reviewed [device, inode, uid] of that directory.
+  Verify the actual refresh writer and the protected parent directories first.
+* `projection_sha256` pins the entire installed epl-model-quality.json file.
+* `expires_at` is an offset-aware deadline for this operation.
+
+With separate authorization, provision the E0 retention control documented
+in PL_SAVED_CALENDAR.md and a separate systemd path unit watching PathChanged
+on /var/lib/modelfc/history/data/corner-refresh/status.json. Its oneshot
+service should use PrivateNetwork=yes, Restart=no and this fixed invocation
+with reviewed literal values substituted before installation.
+
+```sh
+"$REVIEWED_PYTHON" -I -B -m modelfc.pl_refresh_settlement --execute --inbox "$INBOX" --control-sha256 "$CONTROL_SHA256"
+```
+
+A validated, uncorrected E0 delivery within one hour supplies the dynamic
+evidence pin. Skipped deliveries, conflicts, missing rows or the protected
+2026-12-30 operation hold the batch. No fallback fetch occurs. The command
+checks the registry and stages the projection under its lock. It only extends
+the existing rows and atomically installs the verified private snapshot with
+mode 0440 and group modelfc-runtime. Use one publisher. Verify both cutoffs
+through model_performance. On HOLD inspect the immutable registry before any
+replay. A partially completed write may already have appended events.
+Only replay with the same delivery and authorized control. A different CSV
+after an interrupted write requires review. Disable the path unit after the
+operation. No units are installed or enabled by this change.
