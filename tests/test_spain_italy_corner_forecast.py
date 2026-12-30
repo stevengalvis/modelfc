@@ -160,19 +160,27 @@ class CornerForecastTests(unittest.TestCase):
         self.assertNotEqual(result['evidence_sha256'], baseline['evidence_sha256'])
 
     def test_skips_league_or_venue_shortfalls_without_model_call(self):
-        for count in (10, 50):
+        # The shared sample selects an eligible fixture whenever possible.
+        # Repeat sparse seasons to meet the league minimum with a missing venue.
+        for count, older, reason in ((10, False, 'LEAGUE_HISTORY_INSUFFICIENT'),
+                                     (11, True, 'HOME_VENUE_HISTORY_INSUFFICIENT'),
+                                     (19, True, 'AWAY_VENUE_HISTORY_INSUFFICIENT')):
             with self.subTest(count=count):
-                e, raw, at, fixture = setup(count=count, older_rows=False)
+                e, raw, at, fixture = setup(count=count, older_rows=older)
                 with patch.object(consumer, 'predict_corner_fixture', side_effect=AssertionError('model called')):
                     result = run(e, raw, at, fixture)
                 self.assertEqual(result['state'], 'SKIPPED')
-                if count == 10:
-                    self.assertIn('LEAGUE_HISTORY_INSUFFICIENT', result['skip_reasons'])
-                else:
+                self.assertIn(reason, result['skip_reasons'])
+                if older:
                     self.assertNotIn('LEAGUE_HISTORY_INSUFFICIENT', result['skip_reasons'])
-                    self.assertTrue({'HOME_VENUE_HISTORY_INSUFFICIENT',
-                                     'AWAY_VENUE_HISTORY_INSUFFICIENT'}.intersection(result['skip_reasons']))
                 self.assertNotIn('prediction', result)
+
+    def test_exact_league_and_venue_minimums_are_eligible(self):
+        result = run(*setup(count=50, older_rows=False))
+        self.assertEqual(result['model_observation_count'], 100)
+        self.assertEqual(result['venue_observation_counts'], {'home': 5, 'away': 5})
+        self.assertEqual(result['state'], 'RESEARCH_ONLY')
+        self.assertIn('prediction', result)
 
     def test_cli_prints_only_private_json_and_fails_closed(self):
         e, raw, at, fixture = setup()
