@@ -42,6 +42,8 @@ class ShootingQuality(unittest.TestCase):
         result = quality.report(lambda league: raw(row(), second), NOW)
         spain, italy = result['prospective']
         self.assertEqual(spain['paired_fixtures'], 2)
+        shifted = raw(row(), as_of='2026-12-29T19:00:00-05:00')
+        self.assertEqual(quality.report(lambda _: shifted, NOW)['prospective'][0]['as_of'], NOW.isoformat())
         self.assertEqual(spain['metrics']['btts_brier']['delta'], 0)
         self.assertEqual(italy['status'], 'READ_FAILED')
         self.assertNotIn('private-id', str(result))

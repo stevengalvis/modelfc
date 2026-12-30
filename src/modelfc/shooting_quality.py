@@ -62,7 +62,7 @@ def _prospective(raw, competition, now):
         return dict(competition=competition, status='NO_EVIDENCE')
     means = [[round(fmean(row['scores'][arm][k] for row in rows), 8)
               for k in METRICS] for arm in ARMS]
-    return dict(_summary(competition, len(rows), *means), status='OPERATOR_PINNED', as_of=data['as_of'])
+    return dict(_summary(competition, len(rows), *means), status='OPERATOR_PINNED', as_of=timestamp(data['as_of']).isoformat())
 
 
 def report(reader, now):
