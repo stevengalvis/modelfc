@@ -204,6 +204,7 @@ class _RequestBudgetGuard:
         profile = (self.allowed_kinds, invocation_limit)
         if type(invocation_limit) is not int or profile not in ((self._PRODUCTION_KINDS, 8),
                            (frozenset(("MARKET_METADATA",)), 1),
+                           (frozenset(("FIXTURE_DISCOVERY",)), 1),
                            (frozenset(("TOURNAMENT_ODDS",)), 1),
                            (frozenset(("FIXTURE_DISCOVERY", "MARKET_METADATA")), 2)):
             raise RunnerError("REQUEST_BUDGET")

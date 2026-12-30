@@ -81,17 +81,18 @@ def _authorization(path):
     _require(type(a) is dict and set(a) == {'version', 'state_dir', 'private_dir',
         'selected_day', 'issued_at', 'expires_at', 'quota_observed_at',
         'quota_remaining', 'quota_floor', 'max_requests'})
-    _require(type(a['version']) is int and a['version'] == 1
-             and type(a['max_requests']) is int and a['max_requests'] == 2)
+    _require(type(a['version']) is int and a['version'] in (1, 2)
+             and type(a['max_requests']) is int and a['max_requests'] == (2 if a['version'] == 1 else 1))
     at = _now()
     issued, expiry, observed = (acquisition._timestamp(a[k]) for k in
                                ('issued_at', 'expires_at', 'quota_observed_at'))
     day = date.fromisoformat(a['selected_day'])
-    _require(day.isoformat() == a['selected_day'] and day == at.astimezone(LONDON).date()+timedelta(days=1))
+    _require(day.isoformat() == a['selected_day'] and day == at.astimezone(LONDON).date() +
+             timedelta(days=1 if a['version'] == 1 else 0))
     _require(issued <= at < expiry and timedelta(0) < expiry-issued <= timedelta(hours=6)
              and timedelta(0) <= at-observed <= timedelta(hours=1))
     _require(all(type(a[k]) is int and a[k] >= 1 for k in ('quota_remaining', 'quota_floor'))
-             and a['quota_remaining']-2 >= a['quota_floor'])
+             and a['quota_remaining']-a['max_requests'] >= a['quota_floor'])
     _require(all(type(a[k]) is str and Path(a[k]).is_absolute() for k in ('state_dir','private_dir')))
     return a, fingerprint(raw)
 
@@ -155,6 +156,9 @@ def prepare(*, authorization_path=None, enabled=False, authorization_sha256=None
         a, pin = _authorization(authorization_path)
         _require(authorization_sha256 is None or authorization_sha256==pin,'AUTHORIZATION_CHANGED')
         day = date.fromisoformat(a['selected_day'])
+        # v2 leaves the large dictionary to the independently pinned chunked path.
+        count = a['max_requests']
+        kinds = ('FIXTURE_DISCOVERY', 'MARKET_METADATA')[:count]
         stage = 'SHARED_BUDGET'
         with shared_runner(a['state_dir']) as control_path, private_store(a['private_dir']) as store:
             control = _load(control_path)
@@ -162,7 +166,7 @@ def prepare(*, authorization_path=None, enabled=False, authorization_sha256=None
             # Do not roll over or repair control/old uncertain claims here.
             _require(control['period']['start'] <= _now().date().isoformat() < control['period']['end'],
                      'PERIOD_EXPIRED')
-            _require(control['period']['allowance']-control['period']['reserved']-2 >= a['quota_floor'],
+            _require(control['period']['allowance']-control['period']['reserved']-count >= a['quota_floor'],
                      'EPL_SHARED_RESERVE_FLOOR')
             stage = 'CLAIM'
             key = acquisition._name('eplprepclaim', {'competition':'E0','day':day.isoformat()})
@@ -170,7 +174,7 @@ def prepare(*, authorization_path=None, enabled=False, authorization_sha256=None
             stage = 'AUTHORIZATION'
             client = _PreparationClient()
             guard = _RequestBudgetGuard(control_path, control, result,
-                allowed_kinds=('FIXTURE_DISCOVERY','MARKET_METADATA'), invocation_limit=2)
+                allowed_kinds=kinds, invocation_limit=count)
             def check():
                 _require(_authorization(authorization_path) == (a,pin), 'AUTHORIZATION_CHANGED')
                 _require(control['period']['start'] <= _now().date().isoformat() < control['period']['end'],
@@ -181,10 +185,10 @@ def prepare(*, authorization_path=None, enabled=False, authorization_sha256=None
             stage = 'CLAIM'
             store.put(key, {'authorization_sha256':pin,'claimed_at':_now().isoformat()})
             stage = 'RESERVATION'
-            reservations_consumed = 2
-            guard.reserve(2)
+            reservations_consumed = count
+            guard.reserve(count)
             receipts = []
-            for kind in ('FIXTURE_DISCOVERY','MARKET_METADATA'):
+            for kind in kinds:
                 stage = kind
                 limit = KIND_MAX_BYTES[kind]
                 raw, started, completed = client.retrieve(kind, day, guard)

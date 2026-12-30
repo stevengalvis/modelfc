@@ -44,7 +44,7 @@ def _read_plan(path, pin):
     raw = guard._local_bytes(path, 16384, private=True)
     require(fingerprint(raw) == pin, 'PLAN_CHANGED')
     plan = _json(raw)
-    require(type(plan) is dict and set(plan) - {'bookmaker'} == {'version', 'purpose', 'selected_day', 'state_dir', 'private_dir',
+    require(type(plan) is dict and set(plan) - {'bookmaker', 'window'} == {'version', 'purpose', 'selected_day', 'state_dir', 'private_dir',
                           'capture_dir', 'issued_at', 'expires_at', 'quota_observed_at',
                           'quota_remaining', 'quota_floor', 'max_requests', 'candidate_sha256',
                           'receipt_sha256', 'discovery_sha256', 'metadata_sha256',
@@ -69,14 +69,32 @@ def _read_plan(path, pin):
                 'BOOKMAKER_SCOPE')
     else:
         require('bookmaker' not in plan, 'BOOKMAKER_SCOPE')
+    require('window' not in plan or (plan['version'] == 2 and plan['window'] in WINDOWS),
+            'WINDOW_SCOPE')
     if plan['purpose'] == PREMATCH:
-        require(date.fromisoformat(plan['metadata_day']) + timedelta(days=1)
-                == date.fromisoformat(plan['selected_day']) and type(plan['bindings']) is dict
+        age = date.fromisoformat(plan['selected_day']) - date.fromisoformat(plan['metadata_day'])
+        require((age.days == 1 or (age.days == 0 and plan['version'] == 2)) and type(plan['bindings']) is dict
                 and valid_slate(plan) and type(plan['metadata_sha256']) is str, 'SLATE_SCOPE')
     return plan
 
 
+WINDOWS = {'early': 90, 'late': 30}
+SLATE_PINS = ('selected_day', 'state_dir', 'private_dir', 'capture_dir', 'candidate_sha256',
+              'receipt_sha256', 'bindings', 'reviewed_aliases', 'metadata_day', 'metadata_sha256',
+              'discovery_sha256')
+
+
+def evidence_key(plan):
+    # Early occupies the original one-shot slot, so a legacy plan cannot add a third call.
+    key = dict(day=plan['selected_day'], competition='E0', bookmaker=plan.get('bookmaker', 'fanduel'))
+    if plan.get('window') == 'late':
+        key['window'] = 'late'
+    return key
+
+
 def valid_slate(plan):
+    if 'window' in plan and (plan['version'] != 2 or plan['window'] not in WINDOWS):
+        return False
     size = len(plan['bindings'])
     if plan['version'] == 1:
         return size == 7 and 'bookmaker' not in plan
@@ -92,8 +110,13 @@ def _scheduled(plan):
 def _check_time(plan, now, deadline):
     if _scheduled(plan):
         issued, expires = (guard._timestamp(plan[k]) for k in ('issued_at', 'expires_at'))
+        if 'window' in plan:
+            target = deadline - timedelta(minutes=WINDOWS[plan['window']])
+            require(expires == target + timedelta(minutes=5), 'WINDOW_SCOPE')
+        else:
+            require(deadline - timedelta(hours=1) <= expires <= deadline - timedelta(minutes=10),
+                    'WINDOW_CLOSED')
         require(issued <= now < expires <= issued + timedelta(hours=30)
-                and deadline - timedelta(hours=1) <= expires <= deadline - timedelta(minutes=10)
                 and timedelta(minutes=2) < deadline - now <= timedelta(hours=30), 'WINDOW_CLOSED')
         return
     issued, expires, observed = (guard._timestamp(plan[k]) for k in
@@ -224,7 +247,7 @@ def _verified_dictionary(store, plan, now, verified_at):
     # Only a pinned, competition-independent dictionary crosses days. The new
     # candidate, receipt, discovery and all seven identities are checked above.
     shared = ('private_dir', 'state_dir')
-    if plan['purpose'] != PREMATCH:
+    if plan['purpose'] != PREMATCH or day == plan['selected_day']:
         shared += ('candidate_sha256', 'receipt_sha256', 'discovery_sha256', 'bindings', 'reviewed_aliases')
     claim = store.get(_dictionary_name('claim', day))
     record = store.get(_dictionary_name('manifest', day))
@@ -308,7 +331,7 @@ def run_once(*, authorization_path, authorization_sha256, enabled=False, check_o
     try:
         guard.require_runtime()
         plan = _read_plan(authorization_path, authorization_sha256)
-        key = dict(day=plan['selected_day'], competition='E0', bookmaker=plan.get('bookmaker', 'fanduel'))
+        key = evidence_key(plan)
         bookmaker = key['bookmaker']
         dictionary = plan['purpose'] == DICTIONARY
         day = plan['selected_day']
@@ -321,6 +344,14 @@ def run_once(*, authorization_path, authorization_sha256, enabled=False, check_o
                 names = [_dictionary_name(k, day) for k in ('claim', 'manifest', 'ready')]
                 names.extend(_dictionary_name('part', day, i) for i in range(MAX_SOURCE_BYTES // CHUNK))
                 require(all(store.get(n) is None for n in names), 'DICTIONARY_ALREADY_CLAIMED')
+            if plan.get('window') == 'late' and not check_only:
+                early_key = dict(key)
+                del early_key['window']
+                first = store.get(guard._name('shadowclaim', early_key))
+                require(first and first['plan'].get('window') == 'early'
+                        and first['plan']['bookmaker'] == bookmaker
+                        and all(first['plan'][k] == plan[k] for k in SLATE_PINS)
+                        and plan['quota_floor'] >= first['plan']['quota_floor'], 'EARLY_PIN')
             stage = 'REVIEWED_INPUTS'
             last = guard.now()
             targets, metadata, deadline = _inputs(plan, store, last)
@@ -342,7 +373,8 @@ def run_once(*, authorization_path, authorization_sha256, enabled=False, check_o
                 require(period['start'] <= current.date().isoformat() < period['end'], 'PERIOD')
                 _check_time(plan, current, deadline)
                 if executing and _scheduled(plan):
-                    require(current >= guard._timestamp(plan['expires_at']) - timedelta(minutes=10),
+                    require(current >= guard._timestamp(plan['expires_at']) - timedelta(
+                        minutes=5 if 'window' in plan else 10),
                             'NOT_DUE')
                     if quota_time is not None:
                         require(current - quota_time < timedelta(minutes=5), 'ACCOUNT_EXPIRED')
