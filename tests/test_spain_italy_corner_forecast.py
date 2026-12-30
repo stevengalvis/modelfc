@@ -1,6 +1,7 @@
 """Provider-free SP1/I1 corner consumer tests with synthetic saved inputs."""
 
 from contextlib import redirect_stderr, redirect_stdout
+from copy import deepcopy
 from dataclasses import replace
 from datetime import timedelta
 from io import StringIO
@@ -211,3 +212,220 @@ class CornerForecastTests(unittest.TestCase):
                 self.assertEqual(consumer.main(args[:-4]), 1)
             self.assertEqual(out.getvalue(), '')
             self.assertEqual(err.getvalue(), 'CORNER_FORECAST_REJECTED\n')
+
+    def test_rejects_swapped_and_ambiguous_team_mappings(self):
+        for code in ('SP1', 'I1'):
+            with self.subTest(code=code):
+                payload, mapping, history, fixture = sample(code)
+                current = corner_csv(history)
+                e, raw, at = setup(code)[:3]
+                older = e.sources[:-1]
+                target = next(m for m in payload['matches'] if str(m['id']) == fixture)
+                home_id, away_id = str(target['homeTeam']['id']), str(target['awayTeam']['id'])
+
+                def _with_mapping(mutated_mapping, mutated_payload=None):
+                    p = payload if mutated_payload is None else mutated_payload
+                    ev, r, t = evidence(p, mutated_mapping, current, now=NOW)
+                    return replace(ev, sources=(*older, *ev.sources)), r, t
+
+                def _swap_field(field):
+                    m = deepcopy(mapping)
+                    h = next(b for b in m['team_bindings'] if b['source_team_id'] == home_id)
+                    a = next(b for b in m['team_bindings'] if b['source_team_id'] == away_id)
+                    h[field], a[field] = a[field], h[field]
+                    return m
+
+                for field in ('source_team_id', 'source_name', 'history_name'):
+                    ambiguous = deepcopy(mapping)
+                    h = next(b for b in ambiguous['team_bindings'] if b['source_team_id'] == home_id)
+                    a = next(b for b in ambiguous['team_bindings'] if b['source_team_id'] == away_id)
+                    a[field] = h[field].upper()
+                    with self.subTest(case='ambiguous', field=field), \
+                            self.assertRaisesRegex(ValueError, 'MAPPING_AMBIGUOUS'):
+                        run(*_with_mapping(ambiguous), fixture)
+
+                for field in ('source_name', 'source_team_id'):
+                    with self.subTest(case='swapped_mapping', field=field), \
+                            self.assertRaisesRegex(ValueError, 'FIXTURE_MAPPING_REJECTED'):
+                        run(*_with_mapping(_swap_field(field)), fixture)
+
+                swapped_history_map = _swap_field('history_name')
+                with self.subTest(case='swapped_history_name_vs_csv'), \
+                        self.assertRaisesRegex(ValueError, 'HISTORY_CALENDAR_MISSING_OR_EXTRA'):
+                    run(*_with_mapping(swapped_history_map), fixture)
+
+                swapped_native_names = deepcopy(payload)
+                nt = next(m for m in swapped_native_names['matches'] if str(m['id']) == fixture)
+                nt['homeTeam']['name'], nt['awayTeam']['name'] = nt['awayTeam']['name'], nt['homeTeam']['name']
+                with self.subTest(case='swapped_native_names'), \
+                        self.assertRaisesRegex(ValueError, 'FIXTURE_MAPPING_REJECTED'):
+                    run(*_with_mapping(mapping, swapped_native_names), fixture)
+
+    def test_rejects_cross_league_fixture_and_history_substitution(self):
+        for code, other in (('SP1', 'I1'), ('I1', 'SP1')):
+            with self.subTest(code=code, other=other):
+                e_code, raw_code, at_code, fixture_code = setup(code)
+                e_other, raw_other, _, fixture_other = setup(other)
+                payload_code, mapping_code, history_code, _ = sample(code)
+                payload_other, mapping_other, _, _ = sample(other)
+                current_code = corner_csv(history_code)
+
+                with self.subTest(case='cross_league_native_payload'), \
+                        self.assertRaisesRegex(ValueError, 'SOURCE_COMPETITION_REJECTED'):
+                    ev, raw, at = evidence(payload_other, mapping_code, current_code, now=NOW)
+                    run(replace(ev, sources=(*e_code.sources[:-1], *ev.sources)), raw, at, fixture_code)
+
+                mixed_payload = deepcopy(payload_code)
+                mixed_payload['matches'][0]['competition'] = deepcopy(payload_other['competition'])
+                with self.subTest(case='single_cross_league_match_competition'), \
+                        self.assertRaisesRegex(ValueError, 'SOURCE_COMPETITION_REJECTED'):
+                    ev, raw, at = evidence(mixed_payload, mapping_code, current_code, now=NOW)
+                    run(replace(ev, sources=(*e_code.sources[:-1], *ev.sources)), raw, at, fixture_code)
+
+                cross_mapping = deepcopy(mapping_code)
+                cross_mapping['source_competition_id'] = mapping_other['source_competition_id']
+                with self.subTest(case='cross_league_mapping_source_id'), \
+                        self.assertRaisesRegex(ValueError, 'MAPPING_SOURCE_REJECTED'):
+                    ev, raw, at = evidence(payload_code, cross_mapping, current_code, now=NOW)
+                    run(replace(ev, sources=(*e_code.sources[:-1], *ev.sources)), raw, at, fixture_code)
+
+                cross_tz_mapping = deepcopy(mapping_code)
+                cross_tz_mapping['timezone'] = mapping_other['timezone']
+                with self.subTest(case='cross_league_mapping_timezone'), \
+                        self.assertRaisesRegex(ValueError, 'MAPPING_REJECTED'):
+                    ev, raw, at = evidence(payload_code, cross_tz_mapping, current_code, now=NOW)
+                    run(replace(ev, sources=(*e_code.sources[:-1], *ev.sources)), raw, at, fixture_code)
+
+                with self.subTest(case='cross_league_tournament_id'), \
+                        self.assertRaisesRegex(ValueError, 'EVIDENCE_SCOPE_REJECTED'):
+                    run(replace(e_code, tournament_id=e_other.tournament_id), raw_code, at_code, fixture_code)
+
+                foreign_fixture_id = f'9{fixture_other}'
+                with self.subTest(case='cross_league_fixture_id'), \
+                        self.assertRaisesRegex(ValueError, 'FIXTURE_NOT_FOUND'):
+                    run(e_code, raw_code, at_code, foreign_fixture_id)
+
+                cross_csv_name = e_other.sources[-1][0]
+                _, cur_data, cur_pin, cur_at = e_code.sources[-1]
+                with self.subTest(case='cross_league_history_filename'), \
+                        self.assertRaisesRegex(ValueError, 'HISTORY_SOURCE_REJECTED'):
+                    run(replace(e_code, sources=(*e_code.sources[:-1], (cross_csv_name, cur_data, cur_pin, cur_at))),
+                        raw_code, at_code, fixture_code)
+
+                cross_div = cur_data.replace(f'{code},'.encode(), f'{other},'.encode(), 1)
+                with self.subTest(case='cross_league_history_div'), \
+                        self.assertRaisesRegex(ValueError, 'HISTORY_ROW_REJECTED'):
+                    run(update_current(e_code, cross_div), raw_code, at_code, fixture_code)
+
+                with self.subTest(case='cross_league_calendar_bytes'), \
+                        self.assertRaisesRegex(ValueError, 'CALENDAR_BINDING_REJECTED'):
+                    run(replace(e_code, calendar=e_other.calendar, calendar_sha256=e_other.calendar_sha256),
+                        raw_code, at_code, fixture_code)
+
+                self.assertNotEqual(raw_code, raw_other)
+
+    def test_forecast_identity_binds_league_fixture_and_team_orientation(self):
+        results = {}
+        for code in ('SP1', 'I1'):
+            with self.subTest(code=code):
+                payload, mapping, history, fixture = sample(code)
+                current = corner_csv(history)
+                e, raw, at = evidence(payload, mapping, current, now=NOW)
+                older = setup(code)[0].sources[:-1]
+                e = replace(e, sources=(*older, *e.sources))
+                base = run(e, raw, at, fixture)
+                results[code] = base
+
+                self.assertNotIn('forecast_id', base)
+                self.assertEqual(base['fixture']['competition'], code)
+                self.assertEqual(base['fixture']['provider'], 'football-data.org')
+                self.assertEqual(base['fixture']['fixture_id'], fixture)
+                base_pin = base['evidence_sha256']
+                self.assertEqual(base_pin, fingerprint(encoded({k: v for k, v in base.items() if k != 'evidence_sha256'})))
+
+                # Swap home/away on both the target fixture and its reverse fixture so all 380 pairs stay unique.
+                swapped_payload = deepcopy(payload)
+                target = next(m for m in swapped_payload['matches'] if str(m['id']) == fixture)
+                rev = next(m for m in swapped_payload['matches']
+                           if m['homeTeam']['id'] == target['awayTeam']['id']
+                           and m['awayTeam']['id'] == target['homeTeam']['id'])
+                target['homeTeam'], target['awayTeam'] = target['awayTeam'], target['homeTeam']
+                rev['homeTeam'], rev['awayTeam'] = rev['awayTeam'], rev['homeTeam']
+                swapped_current = current
+                if rev['status'] == 'FINISHED':
+                    names = {b['source_team_id']: b['history_name'] for b in mapping['team_bindings']}
+                    old_h, old_a = names[str(rev['awayTeam']['id'])], names[str(rev['homeTeam']['id'])]
+                    new_h, new_a = old_a, old_h
+                    swapped_current = current.replace(
+                        f',{old_h},{old_a},'.encode(), f',{new_h},{new_a},'.encode(), 1)
+                    rev['score']['fullTime'] = {
+                        'home': rev['score']['fullTime']['away'],
+                        'away': rev['score']['fullTime']['home'],
+                    }
+                    h_g, a_g = rev['score']['fullTime']['home'], rev['score']['fullTime']['away']
+                    rev['score']['winner'] = ('HOME_TEAM' if h_g > a_g else 'AWAY_TEAM' if a_g > h_g else 'DRAW')
+                    swapped_current = swapped_current.replace(
+                        f',{new_h},{new_a},1,0,H,'.encode(), f',{new_h},{new_a},0,1,A,'.encode(), 1)
+                ev_s, raw_s, at_s = evidence(swapped_payload, mapping, swapped_current, now=NOW)
+                ev_s = replace(ev_s, sources=(*older, *ev_s.sources))
+                swapped = run(ev_s, raw_s, at_s, fixture)
+
+                self.assertEqual(swapped['fixture']['fixture_id'], fixture)
+                self.assertEqual(swapped['fixture']['home'], base['fixture']['away'])
+                self.assertEqual(swapped['fixture']['away'], base['fixture']['home'])
+                self.assertEqual(swapped['fixture']['home_id'], base['fixture']['away_id'])
+                self.assertEqual(swapped['fixture']['away_id'], base['fixture']['home_id'])
+                self.assertNotEqual(swapped['evidence_sha256'], base_pin)
+                self.assertNotEqual(swapped['native_sha256'], base['native_sha256'])
+
+                # Verify determinism when source ordering changes.
+                reordered = run(replace(e, sources=e.sources[::-1]), raw, at, fixture)
+                self.assertEqual(reordered['evidence_sha256'], base_pin)
+                self.assertEqual(reordered['model_input_sha256'], base['model_input_sha256'])
+
+        self.assertNotEqual(results['SP1']['evidence_sha256'], results['I1']['evidence_sha256'])
+        self.assertNotEqual(results['SP1']['calendar_sha256'], results['I1']['calendar_sha256'])
+        self.assertNotEqual(results['SP1']['mapping_sha256'], results['I1']['mapping_sha256'])
+        self.assertNotEqual(results['SP1']['native_sha256'], results['I1']['native_sha256'])
+        self.assertNotEqual(results['SP1']['timezone'], results['I1']['timezone'])
+
+    def test_consistent_history_name_swap_changes_identity_without_rejection(self):
+        # Documents current gap: if mapping and CSVs both swap two history_names consistently,
+        # structural reconciliation passes (normalization_authenticated=False) with a new identity.
+        for code in ('SP1', 'I1'):
+            with self.subTest(code=code):
+                payload, mapping, history, fixture = sample(code)
+                current = corner_csv(history)
+                e_base, raw_base, at_base = setup(code)[:3]
+                base = run(e_base, raw_base, at_base, fixture)
+
+                target = next(m for m in payload['matches'] if str(m['id']) == fixture)
+                home_id, away_id = str(target['homeTeam']['id']), str(target['awayTeam']['id'])
+                swapped_map = deepcopy(mapping)
+                h = next(b for b in swapped_map['team_bindings'] if b['source_team_id'] == home_id)
+                a = next(b for b in swapped_map['team_bindings'] if b['source_team_id'] == away_id)
+                h_name, a_name = h['history_name'], a['history_name']
+                h['history_name'], a['history_name'] = a_name, h_name
+
+                def _swap_csv_names(data):
+                    sentinel = b'__SWAP_SENTINEL__'
+                    return (data.replace(h_name.encode(), sentinel)
+                                .replace(a_name.encode(), h_name.encode())
+                                .replace(sentinel, a_name.encode()))
+
+                swapped_current = _swap_csv_names(current)
+                swapped_older = tuple(
+                    (name, swapped_data, fingerprint(swapped_data), receipt)
+                    for name, data, _, receipt in e_base.sources[:-1]
+                    for swapped_data in (_swap_csv_names(data),)
+                )
+                ev, raw, at = evidence(payload, swapped_map, swapped_current, now=NOW)
+                swapped = run(replace(ev, sources=(*swapped_older, *ev.sources)), raw, at, fixture)
+
+                self.assertEqual(swapped['state'], 'RESEARCH_ONLY')
+                self.assertFalse(swapped['provenance_authenticated'])
+                self.assertEqual(swapped['fixture']['home'], a_name)
+                self.assertEqual(swapped['fixture']['away'], h_name)
+                self.assertNotEqual(swapped['mapping_sha256'], base['mapping_sha256'])
+                self.assertNotEqual(swapped['model_input_sha256'], base['model_input_sha256'])
+                self.assertNotEqual(swapped['evidence_sha256'], base['evidence_sha256'])
