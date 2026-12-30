@@ -76,7 +76,7 @@ _TOOLS = (
         inputSchema={"type": "object", "properties": {}, "additionalProperties": False},
         annotations=_READ),
     Tool(name="current_corner_value", description=(
-        "Read E1 offers and private EPL FanDuel team corners in epl. Only epl.offers are current. "
+        "Read E1 offers and private EPL team corners from configured books in epl. Only epl.offers are current. "
         "snapshot_prices and snapshot_offers are historical research."),
         inputSchema={"type": "object", "properties": {}, "additionalProperties": False},
         annotations=_READ),

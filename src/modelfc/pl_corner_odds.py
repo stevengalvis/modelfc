@@ -97,13 +97,13 @@ def implementation_digest():
 
 
 @lru_cache(maxsize=1)
-def _saved_snapshot(payload, metadata, retrieved):
+def _saved_snapshot(payload, metadata, retrieved, bookmaker="fanduel"):
     """Reuse only immutable normalization of exact bounded bytes and UTC time.
 
     Keep one successful snapshot, not forecasts, file reads, approval decisions or
     time-sensitive consumption results. All those checks still run on every call.
     """
-    return snapshot_from_bytes(payload, metadata, retrieved_at=retrieved)
+    return snapshot_from_bytes(payload, metadata, retrieved_at=retrieved, bookmaker=bookmaker)
 
 
 def consume(forecast_raw, saved, *, forecast_sha256, binding_raw, binding_sha256,
@@ -119,7 +119,7 @@ def consume(forecast_raw, saved, *, forecast_sha256, binding_raw, binding_sha256
 
 
 def _consume(forecast_raw, saved, *, forecast_sha256, binding_raw, binding_sha256,
-             team_side, line, as_of, enabled, reviewed_teams):
+             team_side, line, as_of, enabled, reviewed_teams, bookmaker="fanduel"):
     require(enabled is True, 'OPT_IN_REQUIRED')
     require(team_side in ('HOME', 'AWAY'), 'UNSUPPORTED_CORNER_MARKET')
     require(type(line) in (int, float) and math.isfinite(line) and 0 <= line <= 1000
@@ -129,7 +129,7 @@ def _consume(forecast_raw, saved, *, forecast_sha256, binding_raw, binding_sha25
         binding = _pinned(binding_raw, binding_sha256, 4096)
         expected = dict(forecast_id=f['forecast_sha256'], competition='E0',
             source_fixture_id=str(f['identity']['fixture_id']), home=names[0], away=names[1],
-            kickoff=kickoff.isoformat(), bookmaker='fanduel')
+            kickoff=kickoff.isoformat(), bookmaker=bookmaker)
         if reviewed_teams is not None:
             expected['reviewed_teams'] = reviewed_teams
         require(isinstance(binding, dict) and set(binding) == set(expected) | {'quote_fixture_id'}
@@ -141,7 +141,7 @@ def _consume(forecast_raw, saved, *, forecast_sha256, binding_raw, binding_sha25
                 and quote_freshness.fresh(retrieved, observed), 'CORNER_QUOTE_CHRONOLOGY')
         require(fingerprint(saved.payload) == saved.payload_sha256
                 and fingerprint(saved.metadata) == saved.metadata_sha256, 'CORNER_QUOTE_PIN_REJECTED')
-        snapshot = _saved_snapshot(saved.payload, saved.metadata, retrieved)
+        snapshot = _saved_snapshot(saved.payload, saved.metadata, retrieved, bookmaker)
         # Only the private operator can supply its independently reviewed crosswalk.
         # Never rewrite forecast names or provider bytes to make the two agree.
         if reviewed_teams is not None:
@@ -217,7 +217,7 @@ def compare_shadow(forecast_raw, saved, *, forecast_sha256, binding_raw, binding
     return _shadow_record(replay_raw, binding_raw, team_side, line)
 
 
-def _shadow_record(replay_raw, binding_raw, team_side, line):
+def _shadow_record(replay_raw, binding_raw, team_side, line, bookmaker="fanduel"):
     try:
         replay = json.loads(replay_raw)
         replay_sha256 = fingerprint(replay_raw)
@@ -235,7 +235,7 @@ def _shadow_record(replay_raw, binding_raw, team_side, line):
             by_side[outcome] = q
         require(set(by_side) == {'over', 'under'}, 'SHADOW_PAIR_REJECTED')
         require(by_side['over']['market_id'] == by_side['under']['market_id'], 'SHADOW_PAIR_REJECTED')
-        require(binding.get('bookmaker') == 'fanduel', 'SHADOW_BOOKMAKER_REJECTED')
+        require(binding.get('bookmaker') == bookmaker and bookmaker in ('fanduel', 'draftkings'), 'SHADOW_BOOKMAKER_REJECTED')
 
         probs = replay['probabilities']
         over_p, under_p, equal_p = probs['over'], probs['under'], probs['equal']
@@ -302,7 +302,7 @@ def _shadow_record(replay_raw, binding_raw, team_side, line):
             team=team_name,
             line=float(line),
             as_of=replay['as_of'],
-            bookmaker='fanduel',
+            bookmaker=bookmaker,
             market_id=by_side['over']['market_id'],
             overround=overround,
             sides=sides,

@@ -24,16 +24,16 @@ def _check(ok):
 
 def _empty(status):
     return dict(competition='E0', bookmaker='fanduel', research_only=True,
-                publication_allowed=False, status=status, offers=[], snapshot_offers=[], fixtures=[])
+                publication_allowed=False, status=status, offers=[], snapshot_offers=[], fixtures=[], captured_pairs=0, current_pairs=0)
 
 
-def _price(pair, forecast, policy, retrieved, decision, kickoff, payload, raw):
+def _price(pair, forecast, policy, retrieved, decision, kickoff, payload, raw, bookmaker):
     pin = fingerprint(encoded({k: v for k, v in pair.items() if k != 'comparison_sha256'}))
     identity = forecast['identity']
     side, line = pair['team_side'], pair['line']
     _check(side in ('HOME', 'AWAY') and line in shadow.odds.SHADOW_LINES
            and pair['team'] == identity[side.lower()]['history_name']
-           and pair['comparison_sha256'] == pin and pair['bookmaker'] == 'fanduel'
+           and pair['comparison_sha256'] == pin and pair['bookmaker'] == bookmaker
            and pair['forecast_artifact_sha256'] == fingerprint(encoded(forecast))
            and pair['payload_sha256'] == payload['sha256']
            and pair['metadata_sha256'] == payload['filtered_metadata_sha256']
@@ -43,8 +43,8 @@ def _price(pair, forecast, policy, retrieved, decision, kickoff, payload, raw):
         prediction[side.lower()]['expected_corners'], line, prediction['dispersion_size'])
     sides = pair['sides']
     _check(set(sides) == {'over', 'under'})
-    _check(raw['statusId'] == 0)
-    book = raw['bookmakerOdds']['fanduel']
+    _check(raw['statusId'] == 0 and set(raw['bookmakerOdds']) == {bookmaker})
+    book = raw['bookmakerOdds'][bookmaker]
     market = book['markets'][pair['market_id']]
     players = [o['players']['0'] for o in market['outcomes'].values() if '0' in o['players']]
     _check(raw['hasOdds'] is True and book['bookmakerIsActive'] is True
@@ -99,16 +99,19 @@ def _offer(pick, price, fixture, decision):
     return dict(fields, american_odds=american, home=fixture['home'], away=fixture['away'], kickoff=fixture['kickoff'])
 
 
-def _rank(rows):
+def _rank(rows, limit=3):
     ranked = sorted(rows, key=lambda r: (r['expected_profit'], r['edge'], r['model_probability'],
                                          r['decimal_odds'], -r['line'], r['direction'], r['team']),
                     reverse=True)
-    return [dict(row, rank=i) for i, row in enumerate(ranked[:3], 1)]
+    return [dict(row, rank=i) for i, row in enumerate(ranked[:limit], 1)]
 
 
-def _project(plan, report, payload, forecasts, clock):
+def _project(plan, report, payload, forecasts, clock, limit=3):
+    bookmaker = plan.get('bookmaker', 'fanduel')
+    _check(bookmaker in ('fanduel', 'draftkings'))
     review = report['private_review']
     policy = review['policy']
+    _check(plan['version'] == 1 or policy == _V2)
     decision = timestamp(review['decision_at'])
     retrieved = timestamp(payload['retrieved_at'])
     _check(policy in (_V1, _V2) and retrieved <= decision < timestamp(plan['expires_at'])
@@ -117,7 +120,7 @@ def _project(plan, report, payload, forecasts, clock):
                    for r in (report, review)) and report['recommendation'] is None)
     bindings = plan['bindings']
     index = {bindings[str(f['identity']['fixture_id'])]: f for f in forecasts}
-    _check(len(index) == len(bindings) == len(forecasts) == len(review['fixtures']) == 7
+    _check(len(index) == len(bindings) == len(forecasts) == len(review['fixtures']) and shadow.valid_slate(plan)
            and {r['fixture'] for r in review['fixtures']} == set(index)
            and set(report['missing']) <= set(index))
     slots = {(fid, side, line) for fid in index if fid not in report['missing']
@@ -160,7 +163,7 @@ def _project(plan, report, payload, forecasts, clock):
                    and timestamp(match['kickoff']) == kickoff
                    and all(match[k] == fixture[k] for k in ('home', 'away')))
             prices[pair['comparison_sha256']] = _price(
-                pair, forecast, policy, retrieved, decision, kickoff, payload, raw[fid])
+                pair, forecast, policy, retrieved, decision, kickoff, payload, raw[fid], bookmaker)
         fresh = sum(decision < timestamp(p['expires_at']) for p in prices.values())
         state = ('MISSING_FIXTURE' if fid in report['missing'] else 'NO_FRESH_PAIRS' if not fresh
                  else 'PRIVATE_CANDIDATE' if row['candidates'] else 'NO_QUALIFIER')
@@ -179,19 +182,19 @@ def _project(plan, report, payload, forecasts, clock):
     active = sum(now < timestamp(p['expires_at']) for f in fixtures for p in f['snapshot_prices'])
     status = ('OK' if current else 'EXPIRED' if offers or (report['comparisons'] and not active)
               else 'NO_QUALIFYING_OFFER' if active else 'NO_FRESH_PAIRS')
-    return dict(_empty(status), day=plan['selected_day'], policy=policy, as_of=now.isoformat(),
+    return dict(_empty(status), bookmaker=bookmaker, day=plan['selected_day'], policy=policy, as_of=now.isoformat(),
                 retrieved_at=retrieved.isoformat(), decision_at=decision.isoformat(), fixtures=fixtures,
-                offers=_rank(current), snapshot_offers=_rank(offers), current_pairs=active,
+                offers=_rank(current, limit), snapshot_offers=_rank(offers, limit), current_pairs=active,
                 captured_pairs=len(report['comparisons']), unavailable_pairs=len(report['unavailable']))
 
 
-def _read(store, raw, clock):
+def _read(store, raw, clock, limit=3):
     plan = _json(raw)
-    _check(plan['purpose'] == shadow.PREMATCH)
-    key = dict(day=plan['selected_day'], competition='E0', bookmaker='fanduel')
+    _check(plan['purpose'] == shadow.PREMATCH and shadow.valid_slate(plan))
+    key = dict(day=plan['selected_day'], competition='E0', bookmaker=plan.get('bookmaker', 'fanduel'))
     report = store.get(guard._name('shadowreport', key))
     if report is None:
-        return dict(_empty('NOT_CAPTURED'), day=plan['selected_day'])
+        return dict(_empty('NOT_CAPTURED'), day=plan['selected_day'], bookmaker=key['bookmaker'])
     claim = store.get(guard._name('shadowclaim', key))
     payload = store.get(guard._name('shadowpayload', key))
     _check(encoded(claim['plan']) == encoded(plan)
@@ -207,7 +210,56 @@ def _read(store, raw, clock):
            and fingerprint(encoded(receipt)) == plan['receipt_sha256']
            and timestamp(receipt['payload_durability_observed_at']) < timestamp(claim['claimed_at'])
            and shadow.capture._result(candidate, receipt, 'EXISTING')['state'] == 'PAYLOAD_DURABLE_PRE_KICKOFF')
-    return _project(plan, report, payload, candidate['computation']['forecasts'], clock)
+    return _project(plan, report, payload, candidate['computation']['forecasts'], clock, limit)
+
+
+_DK_PLAN = _PLAN.with_name('epl-private-review-draftkings.json')
+
+
+def _best(rows):
+    # Each book has already selected its best qualifying line per team.
+    # Compare identical selections first, then keep one result per fixture/team.
+    lines = {}
+    for row in rows:
+        key = tuple(row[k] for k in ('kickoff', 'home', 'away', 'side', 'line', 'direction'))
+        previous = lines.get(key)
+        if previous:
+            _check(row['model_probability'] == previous['model_probability'])
+        if not previous or row['decimal_odds'] > previous['decimal_odds']:
+            lines[key] = row
+    teams = {}
+    for row in _rank(lines.values(), None):
+        key = tuple(row[k] for k in ('kickoff', 'home', 'away', 'side'))
+        teams.setdefault(key, row)
+    return _rank(teams.values())
+
+
+def _combined(store, primary, second, clock):
+    fd, dk = _json(primary), _json(second)
+    _check(fd['version'] == dk['version'] == 2 and fd['bookmaker'] == 'fanduel'
+           and dk['bookmaker'] == 'draftkings')
+    for key in ('selected_day', 'state_dir', 'private_dir', 'capture_dir', 'candidate_sha256',
+                'receipt_sha256', 'bindings', 'reviewed_aliases', 'metadata_sha256', 'discovery_sha256'):
+        _check(fd[key] == dk[key])
+    now = clock()
+    views = [_read(store, raw, lambda: now, None) for raw in (primary, second)]
+    _check(all(view.get('policy', _V2) == _V2 for view in views))
+    rows = [dict(row, bookmaker=v['bookmaker']) for v in views for row in v['offers']]
+    historical = [dict(row, bookmaker=v['bookmaker']) for v in views for row in v['snapshot_offers']]
+    active = sum(v['current_pairs'] for v in views)
+    total = sum(v['captured_pairs'] for v in views)
+    status = ('OK' if rows else 'NO_QUALIFYING_OFFER' if active else 'EXPIRED' if total
+              else 'NOT_CAPTURED' if all(v['status'] == 'NOT_CAPTURED' for v in views)
+              else 'NO_FRESH_PAIRS')
+    return dict(_empty(status), bookmaker='best_available', day=fd['selected_day'],
+                policy=_V2, as_of=now.isoformat(), captured_pairs=total, current_pairs=active,
+                offers=_best(rows), snapshot_offers=_best(historical),
+                books={v['bookmaker']: dict(status=v['status'], captured_pairs=v['captured_pairs'],
+                       current_pairs=v['current_pairs'], retrieved_at=v.get('retrieved_at')) for v in views},
+                fixtures=[dict(home=f['home'], away=f['away'], kickoff=f['kickoff'],
+                               bookmaker=v['bookmaker'], snapshot_state=f['snapshot_state'],
+                               pairs=len(f['snapshot_prices']), missing=f['missing'])
+                          for v in views for f in v['fixtures']])
 
 
 def read(state):
@@ -219,6 +271,11 @@ def read(state):
         path = state / 'provider-research'
         _check(Path(plan['state_dir']) == state and Path(plan['private_dir']) == path)
         with private_store(path) as store:
+            _check(plan.get('bookmaker', 'fanduel') == 'fanduel')
+            if plan['version'] == 2 and _DK_PLAN.exists():
+                second = guard._local_bytes(_DK_PLAN, 16384, private=True)
+                if _json(second)['selected_day'] == plan['selected_day']:
+                    return _combined(store, raw, second, lambda: datetime.now(timezone.utc))
             return _read(store, raw, lambda: datetime.now(timezone.utc))
     except Exception:
         return _empty('READ_FAILED')

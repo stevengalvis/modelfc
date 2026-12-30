@@ -1,4 +1,4 @@
-"""Separately guarded FanDuel tournament transport. No discovery, retry or fallback."""
+"""Separately guarded single-book tournament transport. No discovery, retry or fallback."""
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import os
@@ -17,7 +17,7 @@ class TournamentRejected(ValueError):
     """Fixed, non-secret code only."""
 
 
-def request_parameters(tournament_ids):
+def request_parameters(tournament_ids, *, bookmaker="fanduel"):
     try:
         ids = tuple(tournament_ids)
     except TypeError:
@@ -29,7 +29,9 @@ def request_parameters(tournament_ids):
         raise TournamentRejected("REQUEST_REJECTED")
     # Singular bookmaker is the verified Lab contract. Registry order is canonical.
     ids = tuple(league.tournament_id for league in LEAGUES if league.tournament_id in ids)
-    return {"tournamentIds": ",".join(map(str, ids)), "bookmaker": "fanduel",
+    if bookmaker != "fanduel" and not (bookmaker == "draftkings" and ids == (17,)):
+        raise TournamentRejected("REQUEST_REJECTED")
+    return {"tournamentIds": ",".join(map(str, ids)), "bookmaker": bookmaker,
             "language": "en", "verbosity": 3}
 
 
@@ -50,8 +52,8 @@ class OddsPapiTournamentClient:
         self._opener = build_opener(_NoRedirect())
         self._attempted = False
 
-    def retrieve(self, tournament_ids):
-        params = request_parameters(tournament_ids)
+    def retrieve(self, tournament_ids, *, bookmaker="fanduel"):
+        params = request_parameters(tournament_ids, bookmaker=bookmaker)
         if self._attempted:
             raise TournamentRejected("ALREADY_ATTEMPTED")
         self._attempted = True

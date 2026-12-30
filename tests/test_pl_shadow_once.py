@@ -294,7 +294,7 @@ class ShadowTests(TestCase):
             self.assertEqual(self.invoke()['reason'], 'DICTIONARY_TIME')
         self.assertEqual(self.f.reserved(), 1)
 
-    def test_seven_next_day_fixtures_one_request_and_prior_dictionary(self):
+    def _seven_fixture_plan(self):
         from modelfc import pl_corner_research_runner as runner
         from pathlib import Path
         import tempfile
@@ -361,6 +361,97 @@ class ShadowTests(TestCase):
         self.assertEqual(self.invoke()['reason'], 'NOT_DUE')
         self.assertEqual(f.calls, [])
         f.instant += timedelta(hours=24)
+        return candidate, day
+
+    def test_wrong_book_and_mixed_response_rejected(self):
+        from modelfc.providers.oddspapi_saved_response import process_saved_response, ReplayError
+        row = self.f.rows[0]
+        books = row['bookmakerOdds']
+        with self.assertRaises(ReplayError):
+            process_saved_response([row], metadata(), retrieved_at=self.f.instant, bookmaker='draftkings')
+        books['draftkings'] = books['fanduel']
+        for book in ('draftkings', 'fanduel'):
+            with self.assertRaises(ReplayError):
+                process_saved_response([row], metadata(), retrieved_at=self.f.instant, bookmaker=book)
+
+    def test_pinned_slate_bounds(self):
+        for size in (0, 1, 6, 7, 10, 11):
+            plan = dict(version=1, bindings=dict.fromkeys(range(size)), purpose=shadow.PREMATCH,
+                        quota_remaining=None, quota_observed_at=None)
+            self.assertEqual(shadow.valid_slate(plan), size == 7)
+            plan.update(version=2, bookmaker='draftkings')
+            self.assertEqual(shadow.valid_slate(plan), 1 <= size <= 10)
+            self.assertFalse(shadow.valid_slate(dict(plan, bookmaker='invalid')))
+
+    def test_dual_book_private_review(self):
+        from modelfc import epl_corner_value as value
+        from modelfc.providers.oddspapi_tournaments import request_parameters, TournamentRejected
+        self._seven_fixture_plan()
+        f = self.f
+        f.auth.update(version=2, bookmaker='fanduel')
+        f.write_auth()
+        primary = f.auth_path.read_bytes()
+        self.assertEqual(request_parameters((17,), bookmaker='draftkings')['bookmaker'], 'draftkings')
+        with self.assertRaises(TournamentRejected):
+            request_parameters((17, 18), bookmaker='draftkings')
+        with patch('modelfc.pl_private_review.account_remaining', return_value=3):
+            self.assertEqual(self.invoke()['status'], 'RECORDED')
+        f.auth.update(bookmaker='draftkings')
+        f.write_auth()
+        second = f.auth_path.read_bytes()
+        with private_store(f.private) as store:
+            partial = value._combined(store, primary, second, lambda: f.instant)
+            self.assertEqual(partial['books']['draftkings']['status'], 'NOT_CAPTURED')
+            self.assertEqual(partial['status'], 'OK')
+        for row in f.rows:
+            books = row['bookmakerOdds']
+            books['draftkings'] = books.pop('fanduel')
+            for market in books['draftkings']['markets'].values():
+                for outcome in market['outcomes'].values():
+                    outcome['players']['0']['changedAt'] = (f.instant - timedelta(hours=4)).isoformat()
+
+        class DK(f.client_type):
+            def retrieve(self, ids, *, bookmaker):
+                if bookmaker != 'draftkings':
+                    raise AssertionError('wrong book')
+                return super().retrieve(ids)
+
+        with patch.object(shadow, 'OddsPapiTournamentClient', DK), patch(
+                'modelfc.pl_private_review.account_remaining', return_value=2) as quota:
+            result = self.invoke()
+            quota.assert_called_once_with('draftkings')
+        self.assertEqual(result['status'], 'RECORDED', result)
+        self.assertEqual(self.invoke()['reason'], 'ALREADY_CLAIMED')
+        self.assertEqual(f.calls, [(17,), (17,)])
+        with private_store(f.private) as store:
+            both = value._combined(store, primary, second, lambda: f.instant)
+            self.assertEqual(both['books']['draftkings']['status'], 'OK')
+            self.assertEqual(both['captured_pairs'], 2 * partial['captured_pairs'])
+            self.assertEqual(len(both['offers']), 3)
+            self.assertLess(len(encoded(both)), 16000)
+            self.assertTrue(all('snapshot_prices' not in row for row in both['fixtures']))
+            self.assertEqual(len({(r['home'], r['side']) for r in both['offers']}), 3)
+            cutoff = value.timestamp(partial['offers'][0]['expires_at'])
+            later = value._combined(store, primary, second, lambda: cutoff)
+            self.assertTrue(later['offers'])
+            self.assertEqual({o['bookmaker'] for o in later['offers']}, {'draftkings'})
+            self.assertFalse(value._combined(store, primary, second,
+                             lambda: f.instant + timedelta(minutes=5))['offers'])
+            with self.assertRaises(ValueError):
+                value._combined(store, primary, encoded(dict(f.auth, candidate_sha256='a'*64)), lambda: f.instant)
+
+    def test_choose_highest_qualified_price_without_combining_books(self):
+        from modelfc import epl_corner_value as value
+        row = dict(home='A', away='B', side='HOME', team='A', kickoff='same', line=4.5,
+                   direction='over', model_probability=.7, decimal_odds=1.8, edge=.12,
+                   expected_profit=.26, bookmaker='fanduel')
+        better = dict(row, bookmaker='draftkings', decimal_odds=1.9, edge=.1, expected_profit=.33)
+        for rows in ([row, better], [better, row]):
+            self.assertEqual(value._best(rows), [dict(better, rank=1)])
+
+    def test_seven_next_day_fixtures_one_request_and_prior_dictionary(self):
+        candidate, day = self._seven_fixture_plan()
+        f = self.f
         with patch('modelfc.pl_private_review.account_remaining', return_value=2) as quota:
             result = self.invoke()
             quota.assert_called_once()
