@@ -1,5 +1,11 @@
 [
   {
+    "file": "src/modelfc/spain_italy_odds_binding.py",
+    "reason": "Offline discovery command documented in docs/SPAIN_ITALY_CORNER_FORECAST.md.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
     "file": "ops/bounded_worker/agents_idle_budget_probe.py",
     "reason": "docs/agents-api-pilot/IDLE_BUDGET_PROBE.md documents the supervised probe command.",
     "owner": "stevengalvis",

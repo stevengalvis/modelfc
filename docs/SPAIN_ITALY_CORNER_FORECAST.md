@@ -118,3 +118,29 @@ so the caller must retain that hold outside the store; an empty directory alone
 cannot prove no write was attempted. Clock rollback after writing also produces
 this hold. Recovery or a new attempt requires separate operator review. Nothing
 here authorizes provider calls, live use, scheduling or publication.
+
+## Offline odds discovery rehearsal
+
+Call spain_italy_odds_binding.bind with three original byte strings, their independently
+reviewed SHA-256 pins in order, an aware as_of and enabled=True. Inputs are a verified
+capture result, a saved list of discovery fixtures, and a reviewed JSON object with
+competition, season_year, mapping_sha256, tournament_id, slug and teams. Each of the
+20 teams maps source_id (native string) and history_name to participant_id (integer)
+and participant_name. Check the provider roster against the native calendar before
+pinning. Never infer a tournament ID from synthetic tests.
+
+MATCHED_OFFLINE verifies one ordered fixture identity. It cannot authenticate the
+source, prove bookmaker coverage or qualify a price. The caller must check provenance
+and the original capture store. Future pricing must verify both sides of a market,
+bookmaker identity, status and shared retrieval freshness. No provider registration,
+network calls or scheduling occur here.
+
+Run from a reviewed checkout with the original evaluation timestamp. Omitting
+the flag leaves the command disabled.
+
+```sh
+PYTHONPATH=src python3 -B -m modelfc.spain_italy_odds_binding --enabled \
+  --capture "$CAPTURE" --capture-sha256 "$CAPTURE_SHA" \
+  --discovery "$DISCOVERY" --discovery-sha256 "$DISCOVERY_SHA" \
+  --review "$REVIEW" --review-sha256 "$REVIEW_SHA" --as-of "$EVALUATED_AT"
+```
