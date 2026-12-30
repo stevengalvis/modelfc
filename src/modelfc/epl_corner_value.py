@@ -57,10 +57,10 @@ def _price(pair, forecast, policy, retrieved, decision, kickoff, payload, raw, b
         _check(type(price) in (int, float) and math.isfinite(price) and price > 1
                and row['outcome'].lower() == direction
                and encoded(row['model_probability']) == encoded(getattr(model, direction)))
-        player = next(p for p in players if p['price'] == price
+        player = next((p for p in players if p['price'] == price
                       and p.get('changedAt') == row['changed_at']
-                      and p.get('bookmakerChangedAt') == row['bookmaker_changed_at'])
-        _check(player.get('active') is not False)
+                      and p.get('bookmakerChangedAt') == row['bookmaker_changed_at']), None)
+        _check(player is not None and player.get('active') is not False)
         american[direction] = _selection_american(player)
         players.remove(player)
         clocks.append(timestamp(row['changed_at']))

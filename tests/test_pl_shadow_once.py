@@ -449,6 +449,93 @@ class ShadowTests(TestCase):
         for rows in ([row, better], [better, row]):
             self.assertEqual(value._best(rows), [dict(better, rank=1)])
 
+    def test_saved_offer_boundaries(self):
+        from modelfc import epl_corner_value as value
+        candidate, _ = self._seven_fixture_plan()
+        f = self.f
+        with patch('modelfc.pl_private_review.account_remaining', return_value=2):
+            result = self.invoke()
+        with private_store(f.private) as store:
+            report = store.get(result['report'])
+            key = dict(day=f.auth['selected_day'], competition='E0', bookmaker='fanduel')
+            payload = store.get(shadow.guard._name('shadowpayload', key))
+        forecasts = candidate['computation']['forecasts']
+        review = report['private_review']
+        fixture = next(row for row in review['fixtures'] if row['candidates'])
+        picks = fixture['candidates']
+        pair = next(c for c in report['comparisons']
+                    if c['comparison_sha256'] == picks[0]['comparison_sha256'])
+        rows = value._json(base64.b64decode(payload['payload_base64']))
+        raw = next(row for row in rows if row['fixtureId'] == fixture['fixture'])
+        book = raw['bookmakerOdds']['fanduel']
+        market = book['markets'][pair['market_id']]
+        players = [o['players']['0'] for o in market['outcomes'].values()]
+
+        def project():
+            self.assertEqual(rows, value._json(base64.b64decode(payload['payload_base64'])))
+            return value._project(f.auth, report, payload, forecasts, lambda: f.instant)
+
+        def reject():
+            # Exercise the inner projection guard after the outer payload pin check.
+            altered = dict(payload, payload_base64=base64.b64encode(encoded(rows)).decode())
+            with self.assertRaises(ValueError):
+                value._project(f.auth, report, altered, forecasts, lambda: f.instant)
+
+        self.assertTrue(project()['offers'])
+        for layer in (raw, book, market, *players):
+            with patch.dict(layer, staleOdds=True):
+                reject()
+        for outcome in market['outcomes'].values():
+            with patch.dict(outcome, players={}):
+                reject()
+        for field in ('changedAt', 'bookmakerChangedAt'):
+            future = (f.instant + timedelta(seconds=1)).isoformat()
+            with patch.dict(players[0], {field: future}):
+                reject()
+        for price in (0, -1, 1, None):
+            with patch.dict(players[0], price=price):
+                reject()
+        with patch.dict(fixture, candidates=picks + [picks[0]]):
+            reject()
+        rows.append(raw)
+        reject()
+        rows.pop()
+        self.assertTrue(project()['offers'])
+
+    def test_partial_change_expiry_preserves_live_offers(self):
+        from modelfc import epl_corner_value as value
+        candidate, _ = self._seven_fixture_plan()
+        f = self.f
+        old = f.instant - timedelta(minutes=12)
+        for market in f.rows[0]['bookmakerOdds']['fanduel']['markets'].values():
+            for outcome in market['outcomes'].values():
+                outcome['players']['0']['changedAt'] = old.isoformat()
+        with patch('modelfc.pl_private_review.account_remaining', return_value=2):
+            result = self.invoke()
+        with private_store(f.private) as store:
+            report = store.get(result['report'])
+            key = dict(day=f.auth['selected_day'], competition='E0', bookmaker='fanduel')
+            payload = store.get(shadow.guard._name('shadowpayload', key))
+        forecasts = candidate['computation']['forecasts']
+        review = report['private_review']
+        cutoff = old + timedelta(minutes=15)
+        current = value._project(f.auth, report, payload, forecasts, lambda: cutoff)
+        self.assertEqual(current['current_pairs'], current['captured_pairs'])
+        review['policy'] = value._V1
+        pairs = {c['comparison_sha256']: c for c in report['comparisons']}
+        for row in review['fixtures']:
+            for pick in row['candidates']:
+                sides = pairs[pick['comparison_sha256']]['sides']
+                changed = min(value.timestamp(q[k]) for q in sides.values()
+                              for k in ('changed_at', 'bookmaker_changed_at') if q[k])
+                pick['expires_at'] = (changed + timedelta(minutes=15)).isoformat()
+        before = value._project(f.auth, report, payload, forecasts, lambda: f.instant)
+        partial = value._project(f.auth, report, payload, forecasts, lambda: cutoff)
+        self.assertLess(partial['current_pairs'], before['current_pairs'])
+        self.assertTrue(partial['offers'])
+        self.assertEqual(before['snapshot_offers'], partial['snapshot_offers'])
+        self.assertTrue(all(value.timestamp(o['expires_at']) > cutoff for o in partial['offers']))
+
     def test_seven_next_day_fixtures_one_request_and_prior_dictionary(self):
         candidate, day = self._seven_fixture_plan()
         f = self.f

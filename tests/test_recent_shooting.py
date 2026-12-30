@@ -323,6 +323,153 @@ class TestRecent(unittest.TestCase):
                         freeze(root, args)
                     self.assertFalse(list(Path(root).iterdir()))
 
+    @staticmethod
+    def _result_wire(
+        root,
+        pair,
+        *,
+        fixture_overrides=None,
+        home_goals=2,
+        away_goals=1,
+        completed_at=None,
+        retrieved_at=None,
+    ):
+        key = pair['receipt']['key']
+        stored = json.loads((Path(root) / f'shotpair-{key}.json').read_bytes())['record']
+        f = dict(stored['baseline']['frozen']['fixture'])
+        if fixture_overrides:
+            f.update(fixture_overrides)
+        kickoff = trial.timestamp(f['kickoff'])
+        done = kickoff + timedelta(hours=2) if completed_at is None else completed_at
+        seen = kickoff + timedelta(hours=3) if retrieved_at is None else retrieved_at
+        payload = dict(
+            fixture=f,
+            home_goals=home_goals,
+            away_goals=away_goals,
+            completed_at=done,
+            retrieved_at=seen,
+            source_sha256='c' * 64,
+            period='REGULATION',
+            status='FT',
+        )
+        return encoded(totals._wire(payload))
+
+    def test_wrong_league_final_with_matching_fixture_id(self):
+        for code, other in (('SP1', 'I1'), ('I1', 'SP1')):
+            with self.subTest(league=code, wrong_league=other), TemporaryDirectory() as root, patch(
+                'socket.socket', side_effect=AssertionError('network')
+            ):
+                pair = freeze(root, inputs(code))
+                before = {p.name: p.read_bytes() for p in Path(root).iterdir()}
+                raw = self._result_wire(root, pair, fixture_overrides={'competition': other})
+                with patch.object(trial.outcomes, '_now', return_value=NOW + timedelta(hours=4)):
+                    with self.assertRaisesRegex(ValueError, 'SETTLEMENT_IDENTITY_REJECTED'):
+                        trial.settle(
+                            root,
+                            pair['receipt'],
+                            pair['receipt_sha256'],
+                            raw,
+                            result_sha256=fingerprint(raw),
+                            season=2026,
+                            enabled=True,
+                        )
+                self.assertEqual(before, {p.name: p.read_bytes() for p in Path(root).iterdir()})
+
+    def test_wrong_result_pin(self):
+        for code in ('SP1', 'I1'):
+            with self.subTest(league=code), TemporaryDirectory() as root, patch(
+                'socket.socket', side_effect=AssertionError('network')
+            ):
+                pair = freeze(root, inputs(code))
+                before = {p.name: p.read_bytes() for p in Path(root).iterdir()}
+                raw = self._result_wire(root, pair)
+                altered = self._result_wire(root, pair, home_goals=1, away_goals=1)
+                for case, bad_pin in (('wrong_hex', 'd' * 64), ('other_result', fingerprint(altered))):
+                    with self.subTest(pin=case), patch.object(
+                        trial.outcomes, '_now', return_value=NOW + timedelta(hours=4)
+                    ):
+                        with self.assertRaisesRegex(ValueError, 'RESULT_PIN_REJECTED'):
+                            trial.settle(
+                                root,
+                                pair['receipt'],
+                                pair['receipt_sha256'],
+                                raw,
+                                result_sha256=bad_pin,
+                                season=2026,
+                                enabled=True,
+                            )
+                self.assertEqual(before, {p.name: p.read_bytes() for p in Path(root).iterdir()})
+
+    def test_impossible_chronology(self):
+        for code in ('SP1', 'I1'):
+            with self.subTest(league=code), TemporaryDirectory() as root, patch(
+                'socket.socket', side_effect=AssertionError('network')
+            ):
+                pair = freeze(root, inputs(code))
+                key = pair['receipt']['key']
+                stored = json.loads((Path(root) / f'shotpair-{key}.json').read_bytes())['record']
+                kickoff = trial.timestamp(stored['baseline']['frozen']['fixture']['kickoff'])
+                before = {p.name: p.read_bytes() for p in Path(root).iterdir()}
+                cases = (
+                    ('completed_at_kickoff', kickoff, kickoff + timedelta(hours=3), 'RESULT_CHRONOLOGY_REJECTED'),
+                    (
+                        'completed_before_kickoff',
+                        kickoff - timedelta(minutes=1),
+                        kickoff + timedelta(hours=3),
+                        'RESULT_CHRONOLOGY_REJECTED',
+                    ),
+                    (
+                        'retrieved_before_completed',
+                        kickoff + timedelta(hours=2),
+                        kickoff + timedelta(hours=1),
+                        'RESULT_CHRONOLOGY_REJECTED',
+                    ),
+                    (
+                        'retrieved_after_settlement',
+                        kickoff + timedelta(hours=2),
+                        NOW + timedelta(hours=5),
+                        'SETTLEMENT_RESULT_NOT_YET_KNOWN',
+                    ),
+                )
+                for label, completed_at, retrieved_at, expected in cases:
+                    with self.subTest(case=label):
+                        raw = self._result_wire(
+                            root, pair, completed_at=completed_at, retrieved_at=retrieved_at
+                        )
+                        with patch.object(trial.outcomes, '_now', return_value=NOW + timedelta(hours=4)):
+                            with self.assertRaisesRegex(ValueError, expected):
+                                trial.settle(
+                                    root,
+                                    pair['receipt'],
+                                    pair['receipt_sha256'],
+                                    raw,
+                                    result_sha256=fingerprint(raw),
+                                    season=2026,
+                                    enabled=True,
+                                )
+                self.assertEqual(before, {p.name: p.read_bytes() for p in Path(root).iterdir()})
+
+    def test_repeat_scoring_without_refitting(self):
+        for code in ('SP1', 'I1'):
+            with self.subTest(league=code), TemporaryDirectory() as root, patch(
+                'socket.socket', side_effect=AssertionError('network')
+            ):
+                pair = freeze(root, inputs(code))
+                before = {p.name: p.read_bytes() for p in Path(root).iterdir()}
+                with (
+                    patch.object(trial.goals, 'consume', side_effect=AssertionError('refit')),
+                    patch.object(trial, 'paired', side_effect=AssertionError('refit')),
+                ):
+                    first = score(root, pair)
+                    second = score(root, pair)
+                self.assertEqual(first, second)
+                self.assertEqual(first['state'], 'RESEARCH_ONLY')
+                self.assertEqual(first['provider_requests'], 0)
+                self.assertEqual(first['competition'], code)
+                self.assertEqual(first['provenance'], 'SYNTHETIC')
+                self.assertEqual(first['receipt_sha256'], pair['receipt_sha256'])
+                self.assertEqual(before, {p.name: p.read_bytes() for p in Path(root).iterdir()})
+
 
 class TestSeason(unittest.TestCase):
     @staticmethod

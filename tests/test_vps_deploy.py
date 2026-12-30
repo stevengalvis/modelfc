@@ -2217,6 +2217,16 @@ class TestFailureDiagnosticsTest(unittest.TestCase):
         self.assertTrue(result["truncated"])
         self.assertTrue(deploy.valid_test_diagnostics(result, allowed))
 
+    def test_inventory_includes_late_modules_and_stops_after_320_files(self):
+        for index in range(1, 322):
+            path = self.release / f"tests/test_inventory_{index:03d}.py"
+            path.write_text("class Case:\n    def test_ok(self): pass\n")
+        allowed = deploy.test_identifiers(self.release)
+        self.assertIn("test_inventory_257.Case.test_ok", allowed)
+        self.assertIn("test_inventory_320.Case.test_ok", allowed)
+        self.assertNotIn("test_inventory_321.Case.test_ok", allowed)
+        self.assertNotIn(self.names[0], allowed)
+
     def test_real_phase5_diagnostic_identifies_all_four_test_context_failures(self):
         names = ["test_vps_deploy.RuntimeReleaseProvenanceTest." + name for name in (
             "test_development_checkout_retains_git_fallback",

@@ -139,3 +139,27 @@ replay. A partially completed write may already have appended events.
 Only replay with the same delivery and authorized control. A different CSV
 after an interrupted write requires review. Disable the path unit after the
 operation. No units are installed or enabled by this change.
+
+## Repeated deliveries for reviewed EPL operations
+
+The optional offline command `python -m modelfc.pl_recurring_refresh` defaults to
+DISABLED. It creates no schedule and makes no provider requests. Keep the existing
+single-operation watcher separate. Never include the Dec 30, 2026 experiment.
+
+For one delivery, use a root-owned private inbox containing mode 0600
+`recurring.json`. Start from the single-operation control above. Keep
+`projection_sha256`, `refresh_identity` and `expires_at`. Replace `plan` with
+`plans` (1 to 32 distinct reviewed operations sharing a registry and private
+stage directory) and add `"version":"e0-recurring-refresh-v1"`. Omit the
+refresh pin inside each plan. The command binds all plans to the same original
+uncorrected E0 refresh, at most one hour old.
+
+An authorized root operator can use `--execute --inbox DIR --control-sha256 HEX`
+with the independently reviewed digest of the exact control bytes. The command
+locks the registry and checks every plan before appending evidence. A missing
+or conflicting final holds that entire operation. Other complete operations
+can install together in one projection. Check the per-operation states even
+on nonzero exit. On interruption, verify the delivery and replay the same
+control against that delivery. Never delete evidence to force a retry.
+For each subsequent delivery, pin the current projection and include only
+unresolved operations. A new cohort requires separate projection review.
