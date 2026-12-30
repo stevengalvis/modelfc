@@ -1783,7 +1783,7 @@ def capture_test_process(args, *, cwd, env, timeout=600, progress=None):
 def test_identifiers(release):
     """Only source-declared names may leave the sandbox, never output payloads."""
     names = set()
-    for path in sorted((release / "tests").glob("test_*.py"))[:256]:
+    for path in sorted((release / "tests").glob("test_*.py"))[:320]:
         if path.is_symlink():
             continue
         try:
