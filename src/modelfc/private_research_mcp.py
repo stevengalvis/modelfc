@@ -76,7 +76,8 @@ _TOOLS = (
         inputSchema={"type": "object", "properties": {}, "additionalProperties": False},
         annotations=_READ),
     Tool(name="current_corner_value", description=(
-        "Read up to three ranked current offers for upcoming E1 team-corner totals today in America/New_York."),
+        "Read E1 offers and private EPL FanDuel team corners in epl. Only epl.offers are current. "
+        "snapshot_prices and snapshot_offers are historical research."),
         inputSchema={"type": "object", "properties": {}, "additionalProperties": False},
         annotations=_READ),
 )
@@ -103,7 +104,15 @@ def _execute(state: Path, name: str, arguments: dict[str, Any]) -> dict[str, Any
         from modelfc import model_performance
         return model_performance.read(state)
     if name == "current_corner_value":
-        return current_corner_value.read(state)
+        from modelfc import epl_corner_value
+        try:
+            result = current_corner_value.read(state)
+        except Exception:
+            epl = epl_corner_value.read(state)
+            if not epl["fixtures"]:
+                raise
+            return dict(status="READ_FAILED", offers=[], epl=epl)
+        return dict(result, epl=epl_corner_value.read(state))
     if name != "create_research_snapshot":
         for key in ("snapshot_id", "prediction_id"):
             if key in arguments and (not isinstance(arguments[key], str)
@@ -196,7 +205,8 @@ def build_server(state_dir: Path) -> Server:
         return await asyncio.shield(work)
 
     return Server("zeno-private-research", version="0.1.0", instructions=(
-        "Use bookmaker_performance for frozen picks and model_performance directly for aggregate forecast quality. For E1 team corners, "
+        "Use bookmaker_performance for frozen picks and model_performance directly for aggregate forecast quality. "
+        "Use current_corner_value for EPL team corners. Only epl.offers are current. For E1 team corners, "
         "create one snapshot only when asked for current research evidence, "
         "then reuse its snapshot_id for every question in the investigation. Missing evidence is "
         "not a negative model result. Market snapshots and hypothetical units are not placed bets."

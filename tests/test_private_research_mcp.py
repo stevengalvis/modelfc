@@ -87,6 +87,7 @@ class PrivateResearchMcpTests(unittest.IsolatedAsyncioTestCase):
                 output = json.loads(result.content[0].text)
                 self.assertEqual(output['status'], 'NO_QUALIFYING_OFFER')
                 self.assertEqual(output['offers'], [])
+                self.assertEqual(output['epl']['status'], 'NOT_CONFIGURED')
                 invalid = await client.call_tool('current_corner_value', {'path': '/secret'})
                 self.assertTrue(invalid.is_error)
                 self.assertEqual(invalid.content[0].text, 'INVALID_RESEARCH_ARGUMENTS')

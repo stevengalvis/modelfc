@@ -367,6 +367,66 @@ class ShadowTests(TestCase):
         self.assertEqual(result['status'], 'RECORDED', result)
         with private_store(f.private) as store:
             report = store.get(result['report'])
+            from modelfc import epl_corner_value as value
+            with patch.object(store, "get", return_value=None):
+                pending = value._read(store, f.auth_path.read_bytes(), lambda: f.instant)
+                self.assertEqual(pending["status"], "NOT_CAPTURED")
+                self.assertEqual(pending["offers"], [])
+            view = value._read(store, f.auth_path.read_bytes(), lambda: f.instant)
+            self.assertEqual(sum(len(row["unavailable"]) + len(row["snapshot_prices"])
+                                 for row in view["fixtures"]), 56)
+            self.assertEqual(len(view["fixtures"]), 7)
+            self.assertEqual(view["current_pairs"], result["pairs"])
+            self.assertEqual(view["status"], "OK")
+            self.assertEqual([r["rank"] for r in view["offers"]], [1, 2, 3])
+            profits = [r["expected_profit"] for r in view["offers"]]
+            self.assertEqual(profits, sorted(profits, reverse=True))
+            self.assertNotIn(b"sha256", encoded(view))
+            self.assertNotIn(b"payload", encoded(view))
+            self.assertLess(len(encoded(view)), 50000)
+            cutoff = value.timestamp(view["offers"][0]["expires_at"])
+            expired = value._read(store, f.auth_path.read_bytes(), lambda: cutoff)
+            self.assertEqual(expired["offers"], [])
+            self.assertEqual(expired["status"], "EXPIRED")
+            self.assertEqual(expired["snapshot_offers"], view["offers"])
+            with self.assertRaises(ValueError):
+                value._read(store, f.auth_path.read_bytes() + b" ", lambda: f.instant)
+            with self.assertRaises(ValueError):
+                value._read(store, f.auth_path.read_bytes(), lambda: f.instant - timedelta(seconds=1))
+            key = dict(day=day.isoformat(), competition="E0", bookmaker="fanduel")
+            payload = store.get(shadow.guard._name("shadowpayload", key))
+            forecasts = candidate["computation"]["forecasts"]
+
+            def project():
+                return value._project(f.auth, report, payload, forecasts, lambda: f.instant)
+
+            with patch.dict(report["comparisons"][0], {"line": 99}):
+                with self.assertRaises((ValueError, KeyError)):
+                    project()
+            review = report["private_review"]
+            picks = [p for row in review["fixtures"] for p in row["candidates"]]
+            with patch.dict(picks[0], {"expected_profit": 42}):
+                with self.assertRaises(ValueError):
+                    project()
+            with patch.dict(review["fixtures"][0], {"state": "MISSING_FIXTURE"}):
+                with self.assertRaises(ValueError):
+                    project()
+            with patch.dict(review, {"policy": "unknown"}):
+                with self.assertRaises(ValueError):
+                    project()
+            # The isolated collector expires from the oldest change on either side.
+            review["policy"] = value._V1
+            for pick in picks:
+                pair = next(c for c in report["comparisons"]
+                            if c["comparison_sha256"] == pick["comparison_sha256"])
+                oldest = min(value.timestamp(side[k]) for side in pair["sides"].values()
+                             for k in ("changed_at", "bookmaker_changed_at") if side[k])
+                pick["expires_at"] = (oldest + timedelta(minutes=15)).isoformat()
+            self.assertEqual(project()["status"], "OK")
+            late = value._project(f.auth, report, payload, forecasts,
+                                  lambda: f.instant + timedelta(minutes=15))
+            self.assertEqual(late["offers"], [])
+            self.assertEqual(late["status"], "EXPIRED")
         self.assertEqual(len(report['private_review']['fixtures']), 7)
         self.assertFalse(report['publication_allowed'])
         self.assertEqual(self.invoke()['stage'], 'CLAIM_CHECK')
