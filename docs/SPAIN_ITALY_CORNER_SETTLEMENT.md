@@ -51,9 +51,9 @@ access. Hold diagnostics are available in `batch.holds`.
 
 `batch.raw` is canonical JSON with exactly `version` (`si-corners-v1`),
 `competition` and `rows`. Rows are ordered by string fixture ID. Each row
-contains `id`, `kickoff` (UTC ISO), `expected` (home and away means),
+contains `id`, `kickoff` (UTC ISO), `expected` (array of means ordered home then away),
 `probabilities` (home then away, overs at 3.5, 4.5, 5.5 and 6.5),
-`actual` (home and away counts or null), `forecast_sha256` and
+`actual` (array of counts ordered home then away or null), `forecast_sha256` and
 `result_sha256`. Retain `batch.sha256` alongside the exact bytes. Replaying
 the same evidence at the same cutoff yields the same bytes and pin. A later
 run with newly reviewed evidence produces a separate artifact.

@@ -62,9 +62,9 @@ class SettlementTests(unittest.TestCase):
                 home, away = (record['prediction'][side] for side in ('home', 'away'))
                 expected = encoded(dict(version='si-corners-v1', competition=code, rows=[dict(
                     id=entry.fixture_id, kickoff=record['fixture']['kickoff'],
-                    expected=dict(home=home['expected_corners'], away=away['expected_corners']),
+                    expected=[home['expected_corners'], away['expected_corners']],
                     probabilities=[line['over'] for team in (home, away) for line in team['lines']],
-                    actual={'home': 0, 'away': 7}, forecast_sha256=entry.forecast_sha256,
+                    actual=[0, 7], forecast_sha256=entry.forecast_sha256,
                     result_sha256=evidence[1],
                 )]))
                 self.assertEqual(batch, settlement.SettlementBatch(expected, fingerprint(expected), ()))
@@ -83,7 +83,7 @@ class SettlementTests(unittest.TestCase):
         self.assertEqual(batch, self.settle(entry, missing))
         row, = json.loads(batch.raw)['rows']
         self.assertEqual(row['kickoff'], kickoff.isoformat())
-        self.assertEqual(row['actual'], result['corners'])
+        self.assertEqual(row['actual'], [result['corners'][s] for s in ('home', 'away')])
         self.assertEqual(batch.holds, (('missing', 'CAPTURE_HELD'),))
 
     def test_missing_conflicting_and_invalid_results_stay_pending(self):

@@ -71,14 +71,14 @@ def _capture(entry, competition, as_of):
 
 
 def _prediction(record):
-    expected, probabilities = {}, []
+    expected, probabilities = [], []
     for side in SIDES:
         team = record['prediction'][side]
         mean = team['expected_corners']
         require(team['team'] == record['fixture'][side] and team['venue'] == side
-                and type(mean) in (float, int) and math.isfinite(mean) and mean >= 0,
+                and type(mean) in (float, int) and math.isfinite(mean) and 0 <= mean <= 1000,
                 'PREDICTION_REJECTED')
-        expected[side] = mean
+        expected.append(mean)
         lines = team['lines']
         require(tuple(line['line'] for line in lines) == LINES, 'LINES_REJECTED')
         overs = [line['over'] for line in lines]
@@ -108,9 +108,9 @@ def _actual(raw, pin, record, kickoff, as_of):
             'RESULT_CHRONOLOGY_OR_STATUS_REJECTED')
     counts = final['corners']
     require(type(counts) is dict and set(counts) == set(SIDES)
-            and all(type(count) is int and count >= 0 for count in counts.values()),
+            and all(type(count) is int and 0 <= count <= 1000 for count in counts.values()),
             'RESULT_COUNTS_REJECTED')
-    return counts
+    return [counts[side] for side in SIDES]
 
 
 def settle(competition, entries, *, as_of, enabled=False):
