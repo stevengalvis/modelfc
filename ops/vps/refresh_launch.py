@@ -14,6 +14,7 @@ HISTORY = Path('/var/lib/modelfc/history')
 STATE = Path('/var/lib/modelfc/state')
 SETTLEMENT_CONFIG = Path('/etc/modelfc/research-settlement.json')
 MORNING_CONFIG = Path('/etc/modelfc/morning-refresh.json')
+PL_EVIDENCE_CONFIG = Path('/etc/modelfc/pl-refresh-evidence.json')
 
 
 def protected(path, owner, *, directory=False):
@@ -32,6 +33,18 @@ def settlement_enabled():
     value = json.loads(SETTLEMENT_CONFIG.read_text())
     if not isinstance(value, dict) or set(value) != {'enabled'} or type(value['enabled']) is not bool:
         raise ValueError('invalid settlement control')
+    return value['enabled']
+
+
+def pl_evidence_enabled():
+    if not os.path.lexists(PL_EVIDENCE_CONFIG):
+        return False
+    for path in (PL_EVIDENCE_CONFIG.parent.parent, PL_EVIDENCE_CONFIG.parent):
+        protected(path, 0, directory=True)
+    protected(PL_EVIDENCE_CONFIG, 0)
+    value = json.loads(PL_EVIDENCE_CONFIG.read_text())
+    if not isinstance(value, dict) or set(value) != {'enabled'} or type(value['enabled']) is not bool:
+        raise ValueError('invalid PL evidence control')
     return value['enabled']
 
 
@@ -93,6 +106,12 @@ def launch(*, settlement=False, morning=False):
     arguments = (['--config', str(CONFIG), '--state-dir', str(STATE), '--enabled'] if settlement else
         ['--config', str(CONFIG), '--validator-read-user', 'modelfc-validator',
          '--public-history-read-user', 'modelfc-api'] + (['--retain-result-evidence'] if enabled else []))
+    if not settlement and not morning:
+        try:
+            if pl_evidence_enabled():
+                arguments.append('--retain-pl-result-evidence')
+        except (OSError, ValueError, KeyError):
+            print('PL_REFRESH_EVIDENCE_CONTROL_REJECTED', file=sys.stderr, flush=True)
     if morning:
         arguments += ['--state-dir', str(STATE), '--policy', str(MORNING_CONFIG)]
     module = 'modelfc.research_settlement' if settlement else 'modelfc.morning_refresh' if morning else 'modelfc.corner_refresh'

@@ -30,18 +30,20 @@ class RefreshLaunchTest(unittest.TestCase):
         # A VPS may have settlement enabled; tests must never read its policy.
         self.settlement_config = self.config.parent / 'research-settlement.json'
         self.settlement_config.write_text('{"enabled":false}')
+        self.pl_config = self.config.parent / 'pl-refresh-evidence.json'
         self.a = self.make_release('a')
         self.b = self.make_release('b')
         for stub in (patch.object(launcher, 'RELEASES', self.releases),
                      patch.object(launcher, 'CONFIG', self.config),
                      patch.object(launcher, 'SETTLEMENT_CONFIG', self.settlement_config),
+                     patch.object(launcher, 'PL_EVIDENCE_CONFIG', self.pl_config),
                      patch.object(launcher.pwd, 'getpwnam', return_value=type('Account', (), {'pw_uid': os.getuid()})())):
             stub.start()
             self.addCleanup(stub.stop)
         # Production config checks root ownership; no production account required.
         original = launcher.protected
         def fixture_protected(path, owner, **kwargs):
-            return original(path, os.getuid() if path in (self.config, self.settlement_config, self.config.parent, self.config.parent.parent) else owner, **kwargs)
+            return original(path, os.getuid() if path in (self.config, self.settlement_config, self.pl_config, self.config.parent, self.config.parent.parent) else owner, **kwargs)
         stub = patch.object(launcher, 'protected', side_effect=fixture_protected)
         stub.start()
         self.addCleanup(stub.stop)
@@ -102,6 +104,7 @@ spec.loader.exec_module(launcher)
 launcher.RELEASES = pathlib.Path(os.environ['FIXTURE_RELEASES'])
 launcher.CONFIG = pathlib.Path(os.environ['FIXTURE_CONFIG'])
 launcher.SETTLEMENT_CONFIG = pathlib.Path(os.environ['FIXTURE_SETTLEMENT_CONFIG'])
+launcher.PL_EVIDENCE_CONFIG = pathlib.Path(os.environ['FIXTURE_PL_CONFIG'])
 launcher.pwd.getpwnam = lambda name: type('Account', (), {'pw_uid': os.getuid()})()
 original = launcher.protected
 def fixture_protected(path, owner, **kwargs):
@@ -116,6 +119,7 @@ launcher.launch()
                'LAUNCHER_SOURCE': str(ROOT / 'ops/vps/refresh_launch.py'),
                'FIXTURE_RELEASES': str(self.releases), 'FIXTURE_CONFIG': str(self.config),
                'FIXTURE_SETTLEMENT_CONFIG': str(self.settlement_config)}
+        env['FIXTURE_PL_CONFIG'] = str(self.pl_config)
         for enabled in (False, True):
             self.settlement_config.write_text(json.dumps({'enabled': enabled}))
             with self.subTest(enabled=enabled):
@@ -137,7 +141,7 @@ launcher.launch()
         # Reject ambient policy access before any real host filesystem lookup.
         lexists = os.path.lexists
         def fixture_only(path):
-            self.assertEqual(path, self.settlement_config)
+            self.assertIn(path, (self.settlement_config, self.pl_config))
             return lexists(path)
         for enabled in (None, False, True):
             with self.subTest(enabled=enabled):
@@ -149,8 +153,49 @@ launcher.launch()
                      patch.object(Path, 'cwd', return_value=self.a), \
                      patch.object(os, 'execve') as execute, redirect_stderr(StringIO()):
                     launcher.launch()
-                lookup.assert_called_once_with(self.settlement_config)
+                self.assertEqual([call.args[0] for call in lookup.call_args_list], [self.settlement_config, self.pl_config])
                 self.assertEqual('--retain-result-evidence' in execute.call_args.args[1], enabled is True)
+
+    def test_pl_evidence_control_is_independent_and_invalid_control_fails_closed(self):
+        for contents in (None, '{"enabled":false}', '{"enabled":true}',
+                         '{"enabled":"true"}', '{"enabled":true,"extra":1}'):
+            with self.subTest(contents=contents):
+                if contents is None:
+                    self.pl_config.unlink(missing_ok=True)
+                else:
+                    self.pl_config.write_text(contents)
+                with patch.object(Path, 'cwd', return_value=self.a), patch.object(os, 'execve') as execute, redirect_stderr(StringIO()) as output:
+                    launcher.launch()
+                args = execute.call_args.args[1]
+                self.assertEqual('--retain-pl-result-evidence' in args, contents == '{"enabled":true}')
+                self.assertNotIn('--retain-result-evidence', args)
+                self.assertEqual('PL_REFRESH_EVIDENCE_CONTROL_REJECTED' in output.getvalue(),
+                                 contents in ('{"enabled":"true"}', '{"enabled":true,"extra":1}'))
+        self.pl_config.unlink()
+        self.pl_config.symlink_to(self.settlement_config)
+        with patch.object(Path, 'cwd', return_value=self.a), patch.object(os, 'execve') as execute, redirect_stderr(StringIO()) as output:
+            launcher.launch()
+        self.assertNotIn('--retain-pl-result-evidence', execute.call_args.args[1])
+        self.assertIn('PL_REFRESH_EVIDENCE_CONTROL_REJECTED', output.getvalue())
+
+    def test_pl_control_does_not_change_morning_or_settlement_invocations(self):
+        self.pl_config.write_text('{"enabled":true}')
+        self.settlement_config.write_text('{"enabled":true}')
+        morning = self.config.parent / 'morning-refresh.json'
+        morning.write_text('{}')
+        (self.a / 'src/modelfc/morning_refresh.py').touch()
+        (self.a / 'src/modelfc/research_settlement.py').touch()
+        original = launcher.protected
+        def protected(path, owner, **kwargs):
+            return original(path, os.getuid() if path == morning else owner, **kwargs)
+        with patch.object(launcher, 'MORNING_CONFIG', morning), patch.object(launcher, 'protected', side_effect=protected), \
+             patch.object(Path, 'cwd', return_value=self.a), patch.object(os, 'execve') as execute, redirect_stderr(StringIO()):
+            for mode in ({'morning': True}, {'settlement': True}):
+                launcher.launch(**mode)
+                self.assertNotIn('--retain-pl-result-evidence', execute.call_args.args[1])
+            launcher.launch()
+            self.assertIn('--retain-result-evidence', execute.call_args.args[1])
+            self.assertIn('--retain-pl-result-evidence', execute.call_args.args[1])
 
     def test_invalid_release_marker_or_required_path_never_executes(self):
         with patch.object(Path, 'cwd', return_value=self.root), patch.object(os, 'execve') as execute:

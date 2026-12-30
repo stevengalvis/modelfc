@@ -179,13 +179,13 @@ def _canonical_snapshot(
 
 
 def refresh_league(config: CornerDataConfig, league: str, today: date, state: Path,
-                   *, validator_read_user: str | None = None, public_history_read_user: str | None = None, retain_result_evidence: bool = False) -> dict:
+                   *, validator_read_user: str | None = None, public_history_read_user: str | None = None, retain_result_evidence: bool = False, retain_pl_result_evidence: bool = False) -> dict:
     season = current_season(today)
     target = config.directory / f"{league}_{season}.csv"
     # SP1 and I1 join E1 and E0 on the direct host to avoid www redirects (ZEN-58).
     host = "football-data.co.uk" if league in ("E1", "E0", "SP1", "I1") else "www.football-data.co.uk"
     url = f"https://{host}/mmz4281/{season}/{league}.csv"
-    acquisition = {} if retain_result_evidence and league == "E1" else None
+    acquisition = {} if (retain_result_evidence and league == "E1") or (retain_pl_result_evidence and league == "E0") else None
     try:
         payload = download_csv(url, metadata=acquisition) if acquisition is not None else download_csv(url)
     except HTTPError:
@@ -229,7 +229,10 @@ def refresh_league(config: CornerDataConfig, league: str, today: date, state: Pa
     retained = None
     if acquisition is not None:
         try:
-            from modelfc.refresh_result_evidence import retain
+            if league == 'E0':
+                from modelfc.pl_refresh_evidence import retain
+            else:
+                from modelfc.refresh_result_evidence import retain
             acquisition.update(filename=target.name, file_sha256=hashlib.sha256(payload).hexdigest())
             retained = {'status': 'RETAINED', 'sha256': retain(state, acquisition, payload)}
         except (OSError, ValueError, KeyError, TypeError):
@@ -261,7 +264,8 @@ def preserve_settlement_block(row, prior):
 
 def refresh_data(config: CornerDataConfig, today: date | None = None,
                  *, validator_read_user: str | None = None, public_history_read_user: str | None = None,
-                 retain_result_evidence: bool = False, selection=None, trigger="baseline-or-manual", assess_result=None) -> dict:
+                 retain_result_evidence: bool = False, retain_pl_result_evidence: bool = False,
+                 selection=None, trigger="baseline-or-manual", assess_result=None) -> dict:
     today = today or datetime.now(timezone.utc).date()
     config.directory.mkdir(parents=True, exist_ok=True)
     state = config.directory / "data" / "corner-refresh"
@@ -321,7 +325,8 @@ def refresh_data(config: CornerDataConfig, today: date | None = None,
             try:
                 row = refresh_league(config, league, today, state, validator_read_user=validator_read_user,
                     public_history_read_user=public_history_read_user,
-                    **({"retain_result_evidence": True} if retain_result_evidence else {}))
+                    **({"retain_result_evidence": True} if retain_result_evidence else {}),
+                    **({"retain_pl_result_evidence": True} if retain_pl_result_evidence else {}))
                 delivery = "VALIDATED_SOURCE_RESPONSE"
                 row = preserve_settlement_block(row, previous.get(league, {}))
                 if assess_result:
@@ -405,6 +410,7 @@ def main() -> None:
     parser.add_argument("--validator-read-user", help="grant read ACLs on published E1/SP1 CSVs before rename")
     parser.add_argument("--public-history-read-user", choices=("modelfc-api",), help="grant current E1 read ACL before rename")
     parser.add_argument("--retain-result-evidence", action="store_true", help="retain private E1 fetch provenance; no settlement or extra requests")
+    parser.add_argument("--retain-pl-result-evidence", action="store_true", help="retain private E0 fetch provenance; no settlement or extra requests")
     parser.add_argument("--status", action="store_true", help="show saved results without downloading; recalculate data age")
     args = parser.parse_args()
     try:
@@ -414,7 +420,8 @@ def main() -> None:
             report = json.loads(path.read_text(encoding="utf-8"))
         else:
             report = refresh_data(config, validator_read_user=args.validator_read_user, public_history_read_user=args.public_history_read_user,
-                **({"retain_result_evidence": True} if args.retain_result_evidence else {}))
+                **({"retain_result_evidence": True} if args.retain_result_evidence else {}),
+                **({"retain_pl_result_evidence": True} if args.retain_pl_result_evidence else {}))
         text, unhealthy = format_report(report, datetime.now(timezone.utc).date(), config.max_age_days)
     except (OSError, ValueError) as error:
         parser.error(str(error))
