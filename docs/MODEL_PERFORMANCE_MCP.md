@@ -131,3 +131,20 @@ stores. The trusted collector supplies market mappings, qualification and
 the decision. The reader verifies the plan, linked receipts, paired prices
 and model values without fetching odds, loading the full dictionary,
 changing files or rerunning selection. No raw payload or paths are returned.
+
+## Prospective shooting staging for SP1 and I1
+
+Use `python -m modelfc.si_shooting_stage --execute --league SP1 --source FILE --pin HEX --stage DIR`
+with the exact canonical settlement projection, its independently verified
+SHA-256 and a separate private directory. Use I1 for Italy. Without
+`--execute` this command is disabled. Both directories must be mode 0700
+and the input mode 0600, owned by the operator.
+
+The command uses the prospective reader to check each cumulative snapshot.
+Keep the same stage directory between runs. New versions must advance the
+cutoff and retain every scored fixture unchanged. Repeating the latest
+snapshot returns EXISTING. Each numbered directory contains the exact
+`sp1-recent-shooting.json` and `sp1-recent-shooting.sha256` pair (or I1
+equivalents). Keep the history intact. Review the receipt and both files
+before separately installing a matched pair for the private reader.
+Staging neither changes the live MCP service nor acquires results.
