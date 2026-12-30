@@ -55,3 +55,42 @@ A changed chain, missing file or later observation can change a disposition.
 Re-review and pin any changed input before planning another batch. Treat the
 report as a review artifact. Existing settlement commands have their own
 authorization and revalidate evidence at execution.
+
+## Stage one SP1 or I1 quality snapshot offline
+
+Save the planner's stdout as a mode-0600 file in a private mode-0700 directory.
+Review the report and pin the SHA-256 of the entire saved file, including the
+planner's final newline. Use an existing mode-0700 staging directory owned by
+the command user and dedicated to these snapshots. Supply absolute paths.
+
+```sh
+python3 -B -m modelfc.si_corner_stage --execute \
+  --report "$REPORT" --report-sha256 "$REPORT_SHA256" \
+  --competition SP1 --stage-dir "$STAGE"
+```
+
+Without `--execute` the command returns `DISABLED` before opening either
+directory. With it, the command verifies the exact saved bytes, the envelope's
+report digest, the report cutoff, and the selected league's batch digest and
+reader contract. The cutoff must be at or before the current UTC time. A
+settled kickoff must precede the cutoff. The report's holds must account for
+every unresolved row. Capture and fixture-conflict holds refer to omitted
+rows. Result holds refer to rows with null actual and result pin.
+
+The command returns `STAGED` with the snapshot directory name, the report
+SHA-256 and the batch SHA-256. Inside the snapshot, `sp1-corner-quality.json`
+contains the exact canonical batch bytes and `sp1-corner-quality.sha256`
+contains 64 lowercase hexadecimal bytes without a newline. I1 uses the
+`i1-corner-quality` filenames. Both files have mode 0400 and appear together
+in a private snapshot directory. The receipt and artifacts are for offline
+review. Installation for the existing reader is a separate operator action
+with its root ownership and mode-0440 requirements.
+
+Keep the staging directory and use it for subsequent cutoffs. The leagues
+advance independently. A later batch must retain each previously settled row
+byte for byte and retain every pending fixture with its original forecast fields.
+Omission puts the batch on hold. For either league, an exact replay of
+the latest pinned report returns `EXISTING` after verifying the stored pair.
+A different report at the same cutoff, a stale cutoff, a damaged snapshot,
+or an invalid input returns `HOLD` and exits nonzero. Supply a cumulative
+reviewed batch from the planner when advancing the cutoff.
