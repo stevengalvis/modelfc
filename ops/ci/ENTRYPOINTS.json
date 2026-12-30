@@ -108,6 +108,18 @@
     "expiry": "2027-03-01"
   },
   {
+    "file": "src/modelfc/pl_recurring_refresh.py",
+    "reason": "docs/EPL_AUTO_SETTLEMENT.md documents the offline allowlisted delivery batch.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
+    "file": "src/modelfc/si_shooting_stage.py",
+    "reason": "docs/MODEL_PERFORMANCE_MCP.md documents the offline private shooting projection staging command.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
     "file": "src/modelfc/pl_refresh_settlement.py",
     "reason": "docs/EPL_AUTO_SETTLEMENT.md documents the offline post-refresh consumer.",
     "owner": "stevengalvis",
