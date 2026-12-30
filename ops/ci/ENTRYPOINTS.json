@@ -186,6 +186,12 @@
     "expiry": "2027-03-01"
   },
   {
+    "file": "src/modelfc/spain_italy_shot_coverage.py",
+    "reason": "Offline operator command documented in docs/SPAIN_ITALY_SHOT_COVERAGE.md.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
     "file": "src/modelfc/spain_italy_team_goals.py",
     "reason": "docs/SPAIN_ITALY_TEAM_GOALS.md documents the offline saved team-goal pricing entry point.",
     "owner": "stevengalvis",
