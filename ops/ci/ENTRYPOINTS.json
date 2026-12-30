@@ -144,6 +144,12 @@
     "expiry": "2027-03-01"
   },
   {
+    "file": "src/modelfc/spain_italy_team_goals.py",
+    "reason": "docs/SPAIN_ITALY_TEAM_GOALS.md documents the offline saved team-goal pricing entry point.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
     "file": "src/modelfc/team_goal_totals.py",
     "reason": "docs/TEAM_GOAL_TOTALS_RESEARCH.md documents the offline pinned E1 team-goal forecast command.",
     "owner": "stevengalvis",
