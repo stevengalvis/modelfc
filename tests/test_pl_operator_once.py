@@ -212,6 +212,42 @@ class TransportTests(TestCase):
                 with self.assertRaisesRegex(AcquisitionRejected,f'^{expected}$'):
                     client.retrieve('MARKET_METADATA',date(2026,11,6),guard)
 
+    def test_http_exception_and_incomplete_read_sanitized_and_finalized(self):
+        from http.client import BadStatusLine, IncompleteRead
+        from unittest.mock import Mock
+        from urllib.error import HTTPError
+        from datetime import date
+        class FailingResponse:
+            status=200
+            def __init__(self,exc):self.exc=exc
+            def __enter__(self):return self
+            def __exit__(self,*a):return False
+            def read(self,size=-1):raise self.exc
+        opener=Mock()
+        with patch.dict('os.environ',{'ODDSPAPI_API_KEY':'synthetic-secret-key'}),patch.object(operator,'build_opener',return_value=opener):
+            client=operator._PreparationClient()
+            for kind in ('FIXTURE_DISCOVERY','MARKET_METADATA'):
+                for label,exc in (
+                    ('incomplete_read',IncompleteRead(b'partial-secret-bytes',128)),
+                    ('bad_status_line',BadStatusLine('secret-status-line')),
+                ):
+                    with self.subTest(kind=kind,exc=label):
+                        guard=Mock()
+                        opener.open.side_effect=lambda *a,**k:FailingResponse(exc)
+                        with self.assertRaises(AcquisitionRejected) as ctx:
+                            client.retrieve(kind,date(2026,11,6),guard)
+                        self.assertEqual(str(ctx.exception),'EPL_PREPARATION_TRANSPORT_REJECTED')
+                        self.assertIsNone(ctx.exception.__cause__)
+                        self.assertTrue(ctx.exception.__suppress_context__)
+                        self.assertEqual(guard.before_request.call_count,1)
+                        self.assertEqual(guard.after_request.call_count,1)
+            # HTTPError classification remains distinct from HTTPException.
+            guard=Mock()
+            opener.open.side_effect=HTTPError('https://api.oddspapi.io/v4/fixtures?apiKey=synthetic-secret-key',429,'rate-secret',{},None)
+            with self.assertRaisesRegex(AcquisitionRejected,'^EPL_PREPARATION_HTTP_4XX$'):
+                client.retrieve('FIXTURE_DISCOVERY',date(2026,11,6),guard)
+            self.assertEqual(guard.after_request.call_count,1)
+
 
 class MetadataLimitAndSanitizedFailureTests(TestCase):
     def setUp(self):
@@ -310,3 +346,66 @@ class MetadataLimitAndSanitizedFailureTests(TestCase):
         self.assertEqual((floor_res['status'],floor_res['failure_stage'],floor_res['failure_code']),
                          ('HOLD','SHARED_BUDGET','EPL_SHARED_RESERVE_FLOOR'))
         self.assertEqual((floor_res['provider_requests'],floor_res['reservations_consumed'],fx.reserved()),(0,0,159))
+
+    def test_http_exception_during_read_holds_without_leak_or_retry(self):
+        from http.client import BadStatusLine, IncompleteRead
+        from io import BytesIO
+        from unittest.mock import Mock
+        from modelfc.corner_prospective import _RequestBudgetGuard
+        class OkResponse(BytesIO):status=200
+        class FailingResponse:
+            status=200
+            def __init__(self,exc):self.exc=exc
+            def __enter__(self):return self
+            def __exit__(self,*a):return False
+            def read(self,size=-1):raise self.exc
+        cases=(
+            ('fixture_incomplete_read',[FailingResponse(IncompleteRead(b'partial-fixture-secret',64))],
+             'FIXTURE_DISCOVERY',1,0),
+            ('fixture_bad_status_line',[FailingResponse(BadStatusLine('secret-fixture-status'))],
+             'FIXTURE_DISCOVERY',1,0),
+            ('market_incomplete_read',[OkResponse(b'[{"id":"kept-fixture"}]'),FailingResponse(IncompleteRead(b'partial-market-secret',128))],
+             'MARKET_METADATA',2,1),
+            ('market_bad_status_line',[OkResponse(b'[{"id":"kept-fixture"}]'),FailingResponse(BadStatusLine('secret-market-status'))],
+             'MARKET_METADATA',2,1),
+        )
+        for label,side_effects,expected_stage,expected_requests,expected_receipts in cases:
+            with self.subTest(case=label):
+                fx=coordinator_fixtures.CoordinatorTests();fx.setUp();self.addCleanup(fx.doCleanups)
+                fx.auth=dict(version=1,state_dir=str(fx.state),private_dir=str(fx.private),
+                    selected_day=(fx.instant.date()+timedelta(days=1)).isoformat(),
+                    issued_at=fx.instant.isoformat(),expires_at=(fx.instant+timedelta(hours=1)).isoformat(),
+                    quota_observed_at=fx.instant.isoformat(),quota_remaining=100,quota_floor=20,max_requests=2)
+                fx.write_auth()
+                opener=Mock(open=Mock(side_effect=side_effects))
+                after_calls=[]
+                orig_after=_RequestBudgetGuard.after_request
+                def track_after(guard):
+                    after_calls.append(True)
+                    return orig_after(guard)
+                with patch.object(operator,'_now',side_effect=lambda:fx.instant), \
+                     patch.dict('os.environ',{'ODDSPAPI_API_KEY':'secret-api-key'}), \
+                     patch.object(operator,'build_opener',return_value=opener), \
+                     patch.object(_RequestBudgetGuard,'after_request',track_after):
+                    res=operator.prepare(enabled=True,authorization_path=fx.auth_path)
+                    self.assertEqual(res['status'],'HOLD')
+                    self.assertEqual(res['reason'],'PREPARATION_INCOMPLETE_OR_REJECTED')
+                    self.assertEqual(res['failure_stage'],expected_stage)
+                    self.assertEqual(res['failure_code'],'EPL_PREPARATION_TRANSPORT_REJECTED')
+                    self.assertEqual((res['provider_requests'],res['reservations_consumed'],fx.reserved()),(expected_requests,2,2))
+                    self.assertEqual(len(after_calls),expected_requests)
+                    rendered=str(res)
+                    for forbidden in ('secret','partial','kept-fixture','oddspapi','https://','apiKey','BadStatusLine','IncompleteRead'):
+                        self.assertNotIn(forbidden,rendered)
+                    with private_store(fx.private) as store:
+                        names=[p.name for p in fx.private.iterdir() if p.name.startswith('eplprepresponse-')]
+                        self.assertEqual(len(names),expected_receipts)
+                        if expected_receipts:
+                            saved=store.get(names[0])
+                            self.assertEqual(saved['kind'],'FIXTURE_DISCOVERY')
+                            self.assertEqual(base64.b64decode(saved['payload_base64']),b'[{"id":"kept-fixture"}]')
+                    retry=operator.prepare(enabled=True,authorization_path=fx.auth_path)
+                    self.assertEqual((retry['status'],retry['failure_stage'],retry['failure_code']),
+                                     ('HOLD','CLAIM','EPL_PREPARATION_ALREADY_CLAIMED'))
+                    self.assertEqual((retry['provider_requests'],retry['reservations_consumed'],fx.reserved()),(0,0,2))
+                    self.assertEqual(len(after_calls),expected_requests)
