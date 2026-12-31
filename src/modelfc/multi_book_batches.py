@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from modelfc.acquisition_planner import LEAGUES, MAX_TOURNAMENTS, Fixture, utc
+from modelfc.corner_prospective_budget import MONTHLY_ALLOWANCE
 
 BOOKMAKERS = ("fanduel", "draftkings")
 TOURNAMENT_IDS = tuple(league.tournament_id for league in LEAGUES)
@@ -102,6 +103,17 @@ def plan_batches(
     obligation or inadequate reserve rejects the whole plan. Each planned request
     costs one unit against each reserve. Planning does not debit either balance.
     """
+    plan = _group_batches(due, entitlements)
+    for name, reserve in (("SHARED", shared_reserve), ("PROVIDER", provider_reserve)):
+        if not isinstance(reserve, RequestReserve):
+            raise ValueError(f"MISSING_{name}_RESERVE")
+        if plan.batches and reserve.remaining - len(plan.batches) < reserve.floor:
+            raise ValueError(f"INSUFFICIENT_{name}_RESERVE")
+
+    return plan
+
+
+def _group_batches(due, entitlements) -> BatchPlan:
     if not isinstance(entitlements, Mapping):
         raise ValueError("INVALID_ENTITLEMENTS")
     authorized = {}
@@ -131,12 +143,6 @@ def plan_batches(
             raise ValueError("CONFLICTING_FIXTURE")
         groups[slot, book].add(obligation)
 
-    for name, reserve in (("SHARED", shared_reserve), ("PROVIDER", provider_reserve)):
-        if not isinstance(reserve, RequestReserve):
-            raise ValueError(f"MISSING_{name}_RESERVE")
-        if groups and reserve.remaining - len(groups) < reserve.floor:
-            raise ValueError(f"INSUFFICIENT_{name}_RESERVE")
-
     batches = []
     for slot, book in sorted(groups, key=lambda key: (
         key[0].at_utc, key[0].window, BOOKMAKERS.index(key[1])
@@ -152,3 +158,58 @@ def plan_batches(
             ))),
         ))
     return BatchPlan(tuple(batches))
+
+
+def simulate_month(
+    due: Iterable[DueObligation],
+    *,
+    month: str,
+    entitlements: Mapping[str, Iterable[str]],
+    preparation_requests: int,
+    protected_requests: int,
+    shared_remaining: int | None,
+    provider_remaining: int | None,
+    buffer: int = 1,
+) -> dict:
+    """Compare prospective costs of supplied slots in one UTC month (YYYY-MM).
+
+    Supply pending slots only. Preparation is additional to quote demand in both
+    scenarios. Protect unrelated outstanding work once, using the higher demand
+    across reset horizons. Never assume a rollover or use modeled savings to
+    authorize a request. Missing balances keep the projection on HOLD.
+    """
+    if (type(month) is not str or len(month) != 7 or not month.isascii()
+            or month[4] != "-" or not month[:4].isdigit() or month[:4] == "0000"
+            or not month[5:].isdigit() or not 1 <= int(month[5:]) <= 12):
+        raise ValueError("INVALID_MONTH")
+    if (any(type(n) is not int or n < 0 for n in (preparation_requests, protected_requests, buffer))
+            or buffer < 1):
+        raise ValueError("INVALID_DEMAND_OR_BUFFER")
+    balances = {"shared": shared_remaining, "provider": provider_remaining}
+    if (any(n is not None and (type(n) is not int or n < 0) for n in balances.values())
+            or (shared_remaining is not None and shared_remaining > MONTHLY_ALLOWANCE)):
+        raise ValueError("INVALID_REMAINING")
+
+    plan = _group_batches(due, entitlements)
+    by_book = {book: dict(unbatched_quotes=0, batched_quotes=0) for book in BOOKMAKERS}
+    for batch in plan.batches:
+        if batch.slot.at_utc.date().isoformat()[:7] != month:
+            raise ValueError("CAPTURE_OUTSIDE_MONTH")
+        by_book[batch.bookmaker]["unbatched_quotes"] += len(batch.tournament_ids)
+        by_book[batch.bookmaker]["batched_quotes"] += 1
+
+    batched = preparation_requests + len(plan.batches)
+    saved = plan.requests_saved
+    floor = protected_requests + buffer
+    required = floor + batched
+    return dict(
+        month=month, preparation_requests=preparation_requests, by_bookmaker=by_book,
+        unbatched_requests=batched + saved, batched_requests=batched, requests_saved=saved,
+        protected_requests=protected_requests, buffer=buffer, quota_floor=floor,
+        required_remaining=required,
+        balances={key: dict(remaining=n, headroom=None if n is None else n - required,
+                            shortfall=None if n is None else max(0, required - n))
+                  for key, n in balances.items()},
+        status="FITS" if all(n is not None and n >= required for n in balances.values()) else "HOLD",
+        authorized=False, provider_requests=0, reservations_written=0,
+    )

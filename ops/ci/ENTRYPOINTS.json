@@ -1,5 +1,11 @@
 [
   {
+    "file": "src/modelfc/offline_reports.py",
+    "reason": "Offline credit and timing report commands documented in docs/OFFLINE_REPORTS.md.",
+    "owner": "stevengalvis",
+    "expiry": "2027-03-01"
+  },
+  {
     "file": "src/modelfc/si_shooting_settlement.py",
     "reason": "Offline settlement command documented in docs/RECENT_SHOOTING.md.",
     "owner": "stevengalvis",
