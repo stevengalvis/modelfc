@@ -112,7 +112,8 @@ def main():
     try:
         if sys.argv[1:] not in ([], ["--epl-prepare"], ["--quota-status"]):
             raise ValueError("invalid prospective mode")
-        launch(epl_prepare=bool(sys.argv[1:]))
+        launch(epl_prepare=sys.argv[1:] == ["--epl-prepare"],
+               quota_status=sys.argv[1:] == ["--quota-status"])
     except (OSError, ValueError, KeyError):
         print("PROSPECTIVE_LAUNCH_FAILED", file=sys.stderr)
         raise SystemExit(1) from None
