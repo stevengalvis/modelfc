@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
+import importlib.util
 import json
 from pathlib import Path
 import subprocess
@@ -132,3 +133,25 @@ class QuotaTests(unittest.TestCase):
             with self.assertRaisesRegex(runner.RunnerError, "REQUEST_BUDGET"):
                 guard.reserve(1)
         self.assertEqual(runner._load(self.path)["period"]["reserved"], 220)
+
+
+class ProspectiveLauncherModeTests(unittest.TestCase):
+    def test_launcher_dispatches_each_mode_without_inference_or_network(self):
+        path = Path(__file__).resolve().parents[1] / "ops/vps/prospective_launch.py"
+        spec = importlib.util.spec_from_file_location("prospective_launch_fixture", path)
+        launcher = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(launcher)
+        for args, expected in (
+            ([], {"epl_prepare": False, "quota_status": False}),
+            (["--epl-prepare"], {"epl_prepare": True, "quota_status": False}),
+            (["--quota-status"], {"epl_prepare": False, "quota_status": True}),
+        ):
+            with self.subTest(args=args), patch.object(sys, "argv", [str(path), *args]), \
+                    patch.object(launcher, "launch") as launch:
+                launcher.main()
+                launch.assert_called_once_with(**expected)
+        with patch.object(sys, "argv", [str(path), "--quota-status", "--epl-prepare"]), \
+                patch.object(launcher, "launch") as launch:
+            with self.assertRaises(SystemExit):
+                launcher.main()
+            launch.assert_not_called()
