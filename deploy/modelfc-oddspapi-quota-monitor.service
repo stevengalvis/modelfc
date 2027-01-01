@@ -1,0 +1,26 @@
+[Unit]
+Description=Observe OddsPapi quota without consuming requests
+ConditionPathExists=/etc/zeno-factory/modelfc-odds-quota-monitor-approved
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=modelfc-runtime
+Group=modelfc-runtime
+WorkingDirectory=/srv/modelfc/current
+ExecStart=/usr/bin/python3 -I -B /usr/local/libexec/modelfc-prospective-launch.py --quota-status
+LoadCredential=oddspapi.key:/etc/modelfc/credentials/oddspapi.key
+UMask=0077
+StandardInput=null
+TimeoutStartSec=30s
+TimeoutStopSec=5s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=/var/lib/modelfc/state/prospective
+InaccessiblePaths=-/etc/modelfc/credentials
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes

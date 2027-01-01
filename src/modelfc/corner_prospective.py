@@ -38,8 +38,9 @@ from modelfc.prospective_run_receipts import (REASONS, ReceiptError,
 from modelfc.corner_market_data import MarketDataError, MarketDataSource
 from modelfc.corner_prospective_budget import (
     BudgetError, enroll as enroll_calendar_budget,
-    rollover_if_needed, validate_calendar_control,
+    rollover_for_acquisition as rollover_if_needed, upgrade_policy, validate_calendar_control,
 )
+from modelfc import oddspapi_quota as quota
 from modelfc.providers.oddspapi import OddsPapiMarketData
 from modelfc.friday_collection import (
     friday_slot, SATURDAY_RESERVE, AFTERNOON_LIMIT, NEW_YORK, SATURDAY_LIMIT,
@@ -211,6 +212,7 @@ class _RequestBudgetGuard:
         self.invocation_limit = invocation_limit
         self.reserved = self.tokens = 0
         self.calendar_check = None
+        self.quota_sample = None
 
     def reserve(self, count):
         if self.calendar_check is not None:
@@ -222,6 +224,14 @@ class _RequestBudgetGuard:
                 or self.reserved + count > self.invocation_limit
                 or period["reserved"] + count > period["allowance"]):
             raise RunnerError("REQUEST_BUDGET")
+        if period["allowance"] == quota.INTERNAL_CAP:
+            try:
+                now = _now()
+                self.quota_sample = quota.refresh(self.path, now=now, save=_save)
+                if count > quota.headroom(period, self.quota_sample, now=now):
+                    raise RunnerError("REQUEST_BUDGET")
+            except quota.QuotaError as error:
+                raise RunnerError(str(error)) from None
         if self.weekend_day is not None:
             reason = allocation_reason(self.control, self.weekend_day, count, _now())
             if reason:
@@ -244,6 +254,11 @@ class _RequestBudgetGuard:
                 time.sleep(delay)
         if self.calendar_check is not None:
             self.calendar_check()
+        if self.quota_sample is not None:
+            try:
+                quota.headroom(self.control["period"], self.quota_sample, now=_now())
+            except quota.QuotaError as error:
+                raise RunnerError(str(error)) from None
         self.control["last_request"] = _now().timestamp()
         _save(self.path, self.control)
         self.tokens -= 1
@@ -842,6 +857,8 @@ def run_once(*, state_dir, data_config_path, market_data_type: type[MarketDataSo
                 release_sha = git_commit_sha()  # local/offline invocation only
             try:
                 control = _load(path, market_data_type)
+                if control["period"]["allowance"] == quota.INTERNAL_CAP:
+                    calendar_gate = True
                 if require_calendar_budget and control["version"] != 2:
                     raise RunnerError("CONTROL_INVALID")
                 if early_scope is not None:
@@ -865,8 +882,10 @@ def run_once(*, state_dir, data_config_path, market_data_type: type[MarketDataSo
                 # Inventory/replay and all GET handlers remain write-free.
                 from modelfc.pick_strategies import publish_locked
                 publish_locked(state_dir, include_btts=summary["btts_research"]["status"] != "REVIEW", diagnostics=diagnostics)
-            except RunnerError as error:
+            except (RunnerError, BudgetError) as error:
                 code = str(error)
+                if isinstance(error, BudgetError) and code == "CONTROL_INVALID":
+                    code = "STORAGE_OR_INTEGRITY_FAILURE"
                 if code not in REASONS:
                     code = "STORAGE_OR_INTEGRITY_FAILURE"
                 summary["status"] = "FAIL" if code in ("CONTROL_MISSING", "CONTROL_INVALID",
@@ -900,7 +919,8 @@ def run_once(*, state_dir, data_config_path, market_data_type: type[MarketDataSo
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("run-once", "collect-early", "collector-status", "initialize-period", "enroll-calendar-budget"))
+    parser.add_argument("command", choices=("run-once", "collect-early", "collector-status", "initialize-period", "enroll-calendar-budget",
+                                            "quota-status", "upgrade-quota-policy"))
     parser.add_argument("--state-dir", type=Path, required=True)
     parser.add_argument("--data-config", type=Path, default=Path("corner_data.json"))
     parser.add_argument("--period-start", type=date.fromisoformat)
@@ -950,6 +970,27 @@ def main(argv=None):
             report = {"status": "INITIALIZED"}
         except (ValueError, OSError):
             report = {"status": "FAIL", "reasons": ["PERIOD_INITIALIZATION_FAILED"]}
+    elif args.command in ("quota-status", "upgrade-quota-policy"):
+        try:
+            with _lock(args.state_dir) as path:
+                control = _load(path)
+                now = _now()
+                if args.command == "upgrade-quota-policy":
+                    upgrade_policy(path, control, expected_reserved=args.expected_reserved, now=now, save=_save)
+                sample = quota.refresh(path, now=now, save=_save)
+                report = {"status": "OK", "provider_used": sample["used"],
+                          "provider_allowance": sample["limit"], "observed_at": sample["observed_at"],
+                          "internal_reserved": control["period"]["reserved"],
+                          "internal_allowance": control["period"]["allowance"],
+                          "period_end": control["period"]["end"]}
+                try:
+                    report["effective_remaining"] = quota.headroom(control["period"], sample, now=now)
+                except quota.QuotaError as error:
+                    report.update(status="HOLD", reason=str(error), effective_remaining=0)
+        except (BudgetError, quota.QuotaError, RunnerError) as error:
+            report = {"status": "HOLD", "reason": str(error)}
+        except OSError:
+            report = {"status": "HOLD", "reason": "QUOTA_IO_FAILED"}
     elif args.command == "enroll-calendar-budget":
         if args.expected_allowance is None or args.expected_reserved is None:
             parser.error("enroll-calendar-budget requires --expected-allowance and --expected-reserved")
