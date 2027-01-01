@@ -12,6 +12,8 @@ jobs:
     environment: production
     timeout-minutes: 2
     env:
+      DEPLOY_HOST: ${{ vars.MODELFC_DEPLOY_HOST }}
+      DEPLOY_HOST_KEY: ${{ vars.MODELFC_DEPLOY_HOST_KEY }}
       DEPLOY_KEY_BASE64: ${{ secrets.MODELFC_DEPLOY_SSH_KEY_BASE64 }}
     steps:
       - name: Verify the forced command without deployment
@@ -25,11 +27,17 @@ jobs:
           unset DEPLOY_KEY_BASE64
           fingerprint="$(ssh-keygen -lf "$t/key" -E sha256 | awk '{print $2}')"
           [[ "$fingerprint" == 'SHA256:IpHgSvswGdBNFT6ETalX+2rGwbhdfItuXkDS4JSN1LE' ]]
-          printf '%s\n' '194.238.26.97 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINQU33xOyFcJ7qjOLY1pUno05kmnpIbx+KpcXbk0G06G' >"$t/known_hosts"
+          [[ "$DEPLOY_HOST" == 194.238.26.97 ]]
+          [[ "$DEPLOY_HOST_KEY" != *$'\n'* ]]
+          read -r pinned_host key_type key_data extra <<<"$DEPLOY_HOST_KEY"
+          [[ "$pinned_host" == "$DEPLOY_HOST" && "$key_type" == ssh-ed25519 && -n "$key_data" && -z "$extra" ]]
+          printf '%s\n' "$DEPLOY_HOST_KEY" >"$t/known_hosts"
+          host_fingerprint="$(ssh-keygen -lf "$t/known_hosts" -E sha256 | awk '{print $2}')"
+          [[ "$host_fingerprint" == 'SHA256:igfsb4hbMPOvmYHc3/sa69EZHSFUkniF4WAlenfRIyQ' ]]
           response="$(ssh -n -T -F /dev/null -i "$t/key" \
             -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$t/known_hosts" -o GlobalKnownHostsFile=/dev/null \
             -o HostKeyAlgorithms=ssh-ed25519 -o ForwardAgent=no -o ConnectTimeout=8 \
-            modelfc-deploy@194.238.26.97 'verify modelfc-ssh-binding')"
+            "modelfc-deploy@$DEPLOY_HOST" 'verify modelfc-ssh-binding')"
           [[ "$response" == '{"status":"PASS","check":"modelfc-ssh-binding"}' ]]
           echo 'Contabo GitHub deployment SSH binding verified'
