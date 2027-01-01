@@ -335,3 +335,43 @@ observation. These reservations count against the existing period and eight-requ
 per-run limits; expired windows and exhausted budgets do not trigger catch-up.
 This cutover does not add SP1 automation, general provider retries, API/frontend
 work, notifications, a database, model changes, or a MATCH_TOTAL capability change.
+
+### Reconciled 220-credit policy
+
+The quota policy raise is an explicit, reviewed state transition. The historical
+180-credit events remain valid. With acquisition fenced, use
+`upgrade-quota-policy --state-dir PATH --expected-reserved 36` only against the
+approved unchanged baseline, with the protected OddsPapi credential supplied
+through the existing secure environment. This reads only `GET /v4/account`,
+requires the active 250-request allowance, and records the cap transition
+without resetting the 36 reservations. The resulting internal balance is 184,
+with 30 provider requests outside the internal ceiling. If the provider reports
+more use than the ledger has reserved, hold for reconciliation. A lower
+provider count never refunds a local reservation. Keep the existing league,
+weekend, midweek and Saturday gates.
+
+The separate quota monitor templates remain dormant until installed and
+approved. They run `quota-status` once daily at 02:00 UTC, before the current
+backup slots. Only sanitized usage and a subscription binding are persisted.
+Before an eligible acquisition batch, the same runner lock covers fresh
+account usage, local reservation and request accounting. In upgraded mode
+ordinary prospective always requires fresh retained calendar evidence for the
+eligible matchday. Keep scheduled admission off until the approved fixtures,
+league/bookmaker binding and batch window are established. No metered poll is
+needed to discover whether a matchday is eligible. A full allowance, stale
+usage, account mismatch, unresolved drift or missing reset evidence holds work.
+
+After the first UTC day of the new month begins, require a fresh zero-use
+provider observation for the same subscription and retained positive usage
+from the prior ledger month. The provider sample must demonstrate a reset.
+A prior month at zero or a new month already used by another client needs
+authoritative reconciliation before rollover. The rollover receipt retains
+the before/after provider observations. Never infer the reset hour or expand
+the local budget from the account response.
+
+The documented v4 historical odds endpoint is quota-free with its own
+three-second pacing, up to three bookmakers per fixture, and settled fixtures
+only on the free plan. Keep historical work separate from live acquisition.
+Use prevalidated saved fixture identifiers and provider-timestamped research
+records, respect eligibility and retention, and never replay a live request
+or treat a historical response as a frozen pre-match receipt.

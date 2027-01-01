@@ -15,7 +15,7 @@ from modelfc.acquisition_planner import Fixture, Obligation, LEAGUES, configured
 from modelfc.acquisition_storage import (AcquisitionRejected, directory, read_file,
     private_store, shared_runner, encoded, fingerprint, require_runtime)
 from modelfc.corner_prospective import _load, _save, _RequestBudgetGuard
-from modelfc.corner_prospective_budget import rollover_if_needed, validate_calendar_control
+from modelfc.corner_prospective_budget import rollover_for_acquisition as rollover_if_needed, validate_calendar_control
 from modelfc.offline_forecasts import (KnownFixture, PreparedForecast, load_history_bytes,
                                       prepare_forecast, consume_forecast)
 from modelfc.providers.oddspapi import E1_TEAMS_BY_ID, normalize_team, validate_team_identity

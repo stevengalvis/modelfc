@@ -46,7 +46,7 @@ def _credential() -> str:
     return value
 
 
-def launch(*, epl_prepare=False):
+def launch(*, epl_prepare=False, quota_status=False):
     # getcwd returns the physical directory selected by systemd, not $PWD/current.
     release = Path.cwd()
     match = re.fullmatch(r"([0-9a-f]{40})-[0-9a-f]{12}", release.name)
@@ -102,16 +102,18 @@ def launch(*, epl_prepare=False):
         os.execve(str(python), [str(python), "-B", "-P", "-s", "-m",
                   "modelfc.pl_prepare_entry"], env)
         return
+    command = "quota-status" if quota_status else "run-once"
     os.execve(str(python), [str(python), "-B", "-P", "-s", "-m",
-              "modelfc.corner_prospective", "run-once", "--data-config", str(CONFIG),
+              "modelfc.corner_prospective", command, "--data-config", str(CONFIG),
               "--state-dir", str(STATE), "--require-calendar-budget"], env)
 
 
 def main():
     try:
-        if sys.argv[1:] not in ([], ["--epl-prepare"]):
+        if sys.argv[1:] not in ([], ["--epl-prepare"], ["--quota-status"]):
             raise ValueError("invalid prospective mode")
-        launch(epl_prepare=bool(sys.argv[1:]))
+        launch(epl_prepare=sys.argv[1:] == ["--epl-prepare"],
+               quota_status=sys.argv[1:] == ["--quota-status"])
     except (OSError, ValueError, KeyError):
         print("PROSPECTIVE_LAUNCH_FAILED", file=sys.stderr)
         raise SystemExit(1) from None
