@@ -1,0 +1,35 @@
+name: Verify Contabo deployment SSH binding
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  verify-ssh:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 2
+    env:
+      DEPLOY_KEY_BASE64: ${{ secrets.MODELFC_DEPLOY_SSH_KEY_BASE64 }}
+    steps:
+      - name: Verify the forced command without deployment
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          t="$(mktemp -d)"
+          trap 'rm -rf -- "$t"' EXIT
+          printf '%s' "$DEPLOY_KEY_BASE64" | base64 --decode >"$t/key"
+          unset DEPLOY_KEY_BASE64
+          fingerprint="$(ssh-keygen -lf "$t/key" -E sha256 | awk '{print $2}')"
+          [[ "$fingerprint" == 'SHA256:IpHgSvswGdBNFT6ETalX+2rGwbhdfItuXkDS4JSN1LE' ]]
+          printf '%s\n' '194.238.26.97 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINQU33xOyFcJ7qjOLY1pUno05kmnpIbx+KpcXbk0G06G' >"$t/known_hosts"
+          response="$(ssh -n -T -F /dev/null -i "$t/key" \
+            -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$t/known_hosts" -o GlobalKnownHostsFile=/dev/null \
+            -o HostKeyAlgorithms=ssh-ed25519 -o ForwardAgent=no -o ConnectTimeout=8 \
+            modelfc-deploy@194.238.26.97 'verify modelfc-ssh-binding')"
+          [[ "$response" == '{"status":"PASS","check":"modelfc-ssh-binding"}' ]]
+          echo 'Contabo GitHub deployment SSH binding verified'
