@@ -10,6 +10,7 @@ on:
       - 'tests/fixtures/vps/deploy_main_882c.py.txt'
       - 'tests/test_admission_acceptance.py'
       - 'deploy/modelfc-postmerge-tests.service'
+      - 'tests/fixtures/vps/modelfc-postmerge-tests-4833.service.txt'
       - '.github/workflows/admission-systemd.yml'
 permissions:
   contents: read

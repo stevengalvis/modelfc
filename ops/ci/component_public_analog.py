@@ -1,7 +1,7 @@
 """Local executable analog, not an operator entry point or private adapter.
 
-Uses the public controller's real capture helper and collector. Only its in-memory
-bootstrap module target changes, reproducing the proposed focused entry point.
+Uses the public controller's real capture helper and collector. The focused
+entry point is unchanged; the historical comparison is reconstructed in memory.
 Synthetic cases use disposable packages; the focused case runs the real suite.
 """
 import importlib.util
@@ -72,13 +72,18 @@ class PublicAnalog:
                                                      self.root / 'ops/vps/deploy_main.py')
         self.controller = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.controller)
-        self.baseline = self.controller.TEST_BOOTSTRAP
-        before = 'sys.argv = ["python -m unittest", "discover", "-v", "-s", "tests"]'
-        target = 'runpy.run_module("unittest", run_name="__main__")'
-        if self.baseline.count(before) != 1 or self.baseline.count(target) != 1:
+        self.focused = self.controller.TEST_BOOTSTRAP
+        focused_argv = 'sys.argv = ["ops.vps.deployment_acceptance"]'
+        focused_module = 'runpy.run_module("ops.vps.deployment_acceptance", run_name="__main__")'
+        baseline_argv = 'sys.argv = ["python -m unittest", "discover", "-v", "-s", "tests"]'
+        baseline_module = 'runpy.run_module("unittest", run_name="__main__")'
+        if (self.focused.count(focused_argv) != 1 or self.focused.count(focused_module) != 1
+                or baseline_argv in self.focused or baseline_module in self.focused):
             raise ValueError('public bootstrap changed')
-        self.focused = self.baseline.replace(before, 'sys.argv = ["deployment_acceptance"]').replace(
-            target, 'runpy.run_module("ops.vps.deployment_acceptance", run_name="__main__")')
+        # Reconstruct the historical comparison only inside the synthetic analog.
+        # The focused case runs the actual, unmodified production bootstrap.
+        self.baseline = self.focused.replace(focused_argv, baseline_argv).replace(
+            focused_module, baseline_module)
 
     def run(self, case):
         from ops.vps.deployment_acceptance import TEST_IDS

@@ -1358,7 +1358,7 @@ class IsolatedBoundaryTest(unittest.TestCase):
                       "StandardInput=null\nUser=modelfc-deploy\nGroup=modelfc-deploy\nSupplementaryGroups=\nProtectSystem=strict\n"
                       f"ReadOnlyPaths={self.releases}\n"
                       f"ReadWritePaths={self.release / '.venv'}\n"
-                      "InaccessiblePaths=/var/lib/modelfc /root/modelfc-state /root/dev/modelfc "
+                      "InaccessiblePaths=/var/lib/modelfc /var/lib/modelfc/state /var/lib/modelfc/history "
                       "/var/lib/modelfc-deploy\n"
                       "PrivateTmp=no\nPrivateDevices=yes\nNoNewPrivileges=yes\nKillMode=control-group\n"
                       "TimeoutStartUSec=8min 30s\nTimeoutStopUSec=30s\nSendSIGKILL=yes\n"
@@ -1397,8 +1397,8 @@ class IsolatedBoundaryTest(unittest.TestCase):
                           f"ReadWritePaths={self.release / '.venv'} {self.releases.parent / 'current'}"),
                          (f"ReadWritePaths={self.release / '.venv'}\n", ""),
                          ("/var/lib/modelfc-deploy", "/tmp/control"),
-                         ("/root/modelfc-state", "/tmp"),
-                         ("/root/dev/modelfc", "/tmp"),
+                         ("/var/lib/modelfc/state", "/tmp"),
+                         ("/var/lib/modelfc/history", "/tmp"),
                          ("/var/lib/modelfc ", ""),
                          ("PrivateTmp=no", "PrivateTmp=yes"),
                          ("PrivateDevices=yes", "PrivateDevices=no"),
@@ -1434,8 +1434,8 @@ class IsolatedBoundaryTest(unittest.TestCase):
         for required in ("ProtectSystem=strict", "ReadOnlyPaths=/srv/modelfc/releases",
                          "ReadWritePaths=/srv/modelfc/releases/%i/.venv",
                          "InaccessiblePaths=/var/lib/modelfc-deploy",
-                         "InaccessiblePaths=/root/modelfc-state",
-                         "InaccessiblePaths=/root/dev/modelfc", "NoNewPrivileges=yes",
+                         "InaccessiblePaths=/var/lib/modelfc/state",
+                         "InaccessiblePaths=/var/lib/modelfc/history", "NoNewPrivileges=yes",
                          "PrivateDevices=yes", "MemoryMax=2G", "TasksMax=64"):
             self.assertIn(required, unit)
 
@@ -1721,8 +1721,8 @@ class IsolatedBoundaryTest(unittest.TestCase):
         properties = ("Environment=PYTHONDONTWRITEBYTECODE=1\nEnvironmentFiles=\nPassEnvironment=\n"
                       "UnsetEnvironment=ODDSPAPI_API_KEY GITHUB_TOKEN SSH_AUTH_SOCK LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT PYTHONPATH PYTHONHOME\n"
                       "TimeoutStartUSec=10min 30s\nTimeoutStopUSec=30s\nSendSIGKILL=yes\n"
-                      "PrivateNetwork=yes\nPrivateTmp=yes\nNoNewPrivileges=yes\nKillMode=control-group\nInaccessiblePaths=/var/lib/modelfc /root/modelfc-state "
-                      "/root/dev/modelfc /etc/modelfc-validator\nProtectSystem=strict\n"
+                      "PrivateNetwork=yes\nPrivateTmp=yes\nNoNewPrivileges=yes\nKillMode=control-group\nInaccessiblePaths=/var/lib/modelfc /var/lib/modelfc/state "
+                      "/var/lib/modelfc/history /etc/modelfc-validator\nProtectSystem=strict\n"
                       f"ReadOnlyPaths={self.releases} {self.control}\nReadWritePaths="
                       f"{self.control / 'reports'}\nBindPaths=\nBindReadOnlyPaths=\nMountImages=\nLoadCredential=\nLoadCredentialEncrypted=\nImportCredential=\nSetCredential=\nSetCredentialEncrypted=\nExecCondition=\nExecStartPre=\nExecStartPost=\nExecStop=\nExecStopPost=\nAmbientCapabilities=\nTemporaryFileSystem=\n"
                       "MemoryMax=2147483648\nTasksMax=64\n"
@@ -1865,7 +1865,7 @@ class IsolatedBoundaryTest(unittest.TestCase):
                                   "cap_sys_admin cap_dac_override"))
         cases.extend(("ExecStartEx", value) for value in invalid_exec_ex(
             "/usr/bin/python3", "-I", str(deploy.TRUSTED), "--run-tests"))
-        cases.append(("InaccessiblePaths", "/root/modelfc-state /root/dev/modelfc /etc/modelfc-validator"))
+        cases.append(("InaccessiblePaths", "/var/lib/modelfc/state /var/lib/modelfc/history /etc/modelfc-validator"))
         cases.extend(("StandardInput", value) for value in
                      (None, "", "[unprintable]", "file:/root/secret", "socket", "tty", "data", "inherit"))
         for name, mode in cases:
@@ -1902,8 +1902,8 @@ class IsolatedBoundaryTest(unittest.TestCase):
                          ("NoNewPrivileges=yes", "NoNewPrivileges=no"),
                          ("NoNewPrivileges=yes", "NoNewPrivileges=unexpected"),
                          ("NoNewPrivileges=yes\n", ""),
-                         ("/root/modelfc-state", "/tmp"),
-                         ("/root/dev/modelfc", "/tmp"),
+                         ("/var/lib/modelfc/state", "/tmp"),
+                         ("/var/lib/modelfc/history", "/tmp"),
                          ("/var/lib/modelfc ", ""),
                          ("User=modelfc-deploy", "User=root"),
                          ("Group=modelfc-deploy", "Group=root"),
@@ -1980,13 +1980,13 @@ class IsolatedBoundaryTest(unittest.TestCase):
                          "ReadOnlyPaths=/srv/modelfc/releases",
                          "ReadOnlyPaths=/var/lib/modelfc-deploy",
                          "ReadWritePaths=/var/lib/modelfc-deploy/reports",
-                         "InaccessiblePaths=/root/modelfc-state",
-                         "InaccessiblePaths=/root/dev/modelfc", "KillMode=control-group"):
+                         "InaccessiblePaths=/var/lib/modelfc/state",
+                         "InaccessiblePaths=/var/lib/modelfc/history", "KillMode=control-group"):
             self.assertIn(required, unit)
 
     def test_test_service_privilege_failure_prevents_tests_and_promotion(self):
-        base = ("PrivateNetwork=yes\nNoNewPrivileges=yes\nInaccessiblePaths=/var/lib/modelfc /root/modelfc-state "
-                "/root/dev/modelfc /etc/modelfc-validator\nProtectSystem=strict\n"
+        base = ("PrivateNetwork=yes\nNoNewPrivileges=yes\nInaccessiblePaths=/var/lib/modelfc /var/lib/modelfc/state "
+                "/var/lib/modelfc/history /etc/modelfc-validator\nProtectSystem=strict\n"
                 f"ReadOnlyPaths={self.releases} {self.control}\nReadWritePaths="
                 f"{self.control / 'reports'}\nBindPaths=\nBindReadOnlyPaths=\nMountImages=\nLoadCredential=\nLoadCredentialEncrypted=\nImportCredential=\nSetCredential=\nSetCredentialEncrypted=\nExecCondition=\nExecStartPre=\nExecStartPost=\nExecStop=\nExecStopPost=\nAmbientCapabilities=\nTemporaryFileSystem=\n"
                 "StandardInput=null\nMemoryMax=2147483648\nTasksMax=64\nUser=modelfc-deploy\n"
@@ -2077,7 +2077,10 @@ class IsolatedBoundaryTest(unittest.TestCase):
         request.write_text(json.dumps({"release_id": self.release.name, "sha": self.sha, "controller_netns": [4, 2]}))
         cases = ((b"Ran 999 tests in 0.01s\n\nOK\n", b"no summary\n", 0, False, 0),
                  (b"", b"Ran 0 tests in 0.01s\n\nOK\n", 0, False, 0),
-                 (b"", b"Ran 3 tests in 0.01s\n\nOK\n", 0, True, 3),
+                 (b"", b"Ran 3 tests in 0.01s\n\nOK\n", 0, False, 3),
+                 (b"", b"Ran 3951 tests in 0.01s\n\nOK\n", 0, False, 3951),
+                 (b"", b"Ran 14 tests in 0.01s\n\nOK (skipped=1)\n", 0, False, 14),
+                 (b"", b"Ran 14 tests in 0.01s\n\nOK\n", 0, True, 14),
                  (b"", b"Ran 3 tests in 0.01s\n\nFAILED (errors=1)\n", 1, False, 3))
         for stdout, stderr, code, expected, count in cases:
             with self.subTest(stderr=stderr), patch.object(deploy, "verify_test_network"), patch.object(deploy, "RELEASES", self.releases), patch.object(
@@ -2094,6 +2097,9 @@ class IsolatedBoundaryTest(unittest.TestCase):
                 self.assertNotIn("GITHUB_TOKEN", run.call_args.kwargs["env"])
                 self.assertNotIn("SSH_AUTH_SOCK", run.call_args.kwargs["env"])
                 self.assertEqual(run.call_args.kwargs["cwd"], self.release)
+                self.assertEqual(run.call_args.args[0], [str(self.release / ".venv/bin/python"),
+                    "-B", "-m", "ops.vps.deployment_acceptance"])
+                self.assertEqual(run.call_args.kwargs["timeout"], 600)
         with self.assertRaisesRegex(deploy.Failure, "SOURCE_INVALID"):
             deploy.release_path("../../etc", releases=self.releases)
 
@@ -2244,7 +2250,7 @@ class TestFailureDiagnosticsTest(unittest.TestCase):
         header = f"FAIL: test_case_0 ({self.names[0]})\n".encode()
         for code, summary, expected in ((1,b"OK",False), (0,b"FAILED (failures=1)",False),
                                          (0,b"OK",True)):
-            stderr = header + b"Ran 1 test in 0.01s\n\n" + summary + b"\n"
+            stderr = header + b"Ran 14 tests in 0.01s\n\n" + summary + b"\n"
             with self.subTest(code=code, summary=summary), patch.object(deploy, "REQUEST", self.request), patch.object(
                     deploy, "TEST_OUTPUT", self.output), patch.object(deploy, "RELEASES", self.root), patch.object(
                     deploy, "head", return_value=self.sha), patch.object(deploy, "verify_test_network"), patch.object(
@@ -2252,7 +2258,7 @@ class TestFailureDiagnosticsTest(unittest.TestCase):
                     deploy, "capture_test_process", return_value=(code,stderr,False)):
                 self.assertEqual(deploy.run_tests(), expected)
             result = json.loads(self.output.read_text())
-            self.assertEqual(result["tests_run"], 1)
+            self.assertEqual(result["tests_run"], 14)
             if expected:
                 self.assertNotIn("diagnostics", result)
             else:
@@ -2433,14 +2439,14 @@ class TestFailureDiagnosticsTest(unittest.TestCase):
         for code, summary, expected in ((0, "OK", True), (1, "FAILED (failures=1)", False)):
             def capture(*args, **kwargs):
                 kwargs["progress"].feed(b"secret malformed event\n")
-                return code, f"Ran 1 test in 0.01s\n\n{summary}\n".encode(), False
+                return code, f"Ran 14 tests in 0.01s\n\n{summary}\n".encode(), False
             with patch.object(deploy, "REQUEST", self.request), patch.object(deploy, "TEST_OUTPUT", self.output), patch.object(
                     deploy, "RELEASES", self.root), patch.object(deploy, "head", return_value=self.sha), patch.object(
                     deploy, "verify_test_network"), patch.object(deploy.os, "access", return_value=False), patch.object(
                     deploy, "capture_test_process", side_effect=capture):
                 self.assertEqual(deploy.run_tests(), expected)
             report = json.loads(self.output.read_text())
-            self.assertEqual(report["tests_run"], 1)
+            self.assertEqual(report["tests_run"], 14)
             self.assertNotIn("secret", json.dumps(report))
             if expected:
                 self.assertNotIn("diagnostics", report)
@@ -2774,6 +2780,19 @@ class AcquisitionResourceTest(unittest.TestCase):
         for property in ("StandardInput", "MemoryMax", "TasksMax", "KillMode", "TimeoutStartUSec", "TimeoutStopUSec", "SendSIGKILL", "Delegate"):
             self.assertIn(property, show.call_args.args[0])
 
+    def test_optional_inaccessible_paths_preserve_acquisition_boundary(self):
+        fields = acquisition_properties(self.ident)
+        hidden = next(line for line in fields.splitlines() if line.startswith("InaccessiblePaths="))
+        paths = hidden.split("=", 1)[1].split()
+        optional = "InaccessiblePaths=" + " ".join("-" + path for path in paths)
+        with patch.object(deploy, "command", return_value=fields.replace(hidden, optional)):
+            deploy.acquisition_boundary(self.ident)
+        for invalid in (optional.replace("-" + str(deploy.RUNTIME_DATA), "--" + str(deploy.RUNTIME_DATA), 1),
+                        optional.replace("-" + str(deploy.RUNTIME_DATA) + " ", "", 1)):
+            with patch.object(deploy, "command", return_value=fields.replace(hidden, invalid)):
+                with self.assertRaisesRegex(deploy.Failure, "STATE_BOUNDARY_FAILED"):
+                    deploy.acquisition_boundary(self.ident)
+
     def test_missing_wrong_unlimited_resources_and_lifecycle_rejected(self):
         fields = {"InaccessiblePaths": (f"{deploy.STATE} {deploy.HISTORY} {deploy.CONTROL} /etc/modelfc-validator",),
                   "StandardInput": (None, "", "[unprintable]", "file:/root/secret", "socket", "tty", "data", "inherit"),
@@ -2840,7 +2859,7 @@ ImportCredential=
 SupplementaryGroups=
 ReadWritePaths=/var/lib/modelfc-deploy/reports
 ReadOnlyPaths=/srv/modelfc/releases /var/lib/modelfc-deploy
-InaccessiblePaths=/var/lib/modelfc /root/modelfc-state /root/dev/modelfc /etc/modelfc-validator
+InaccessiblePaths=/var/lib/modelfc /var/lib/modelfc/state /var/lib/modelfc/history /etc/modelfc-validator
 PrivateTmp=yes
 PrivateDevices=no
 PrivateNetwork=yes
@@ -2895,12 +2914,14 @@ class RuntimeDataProtectionTest(unittest.TestCase):
                         deploy.boundary()
                     service.assert_not_called()
 
-    def test_all_postmerge_units_keep_legacy_and_new_protections(self):
+    def test_all_postmerge_units_keep_portable_and_legacy_protections(self):
         for name in ('tests', 'dependencies@', 'acquisition@'):
             text = (SOURCE.parents[2] / f'deploy/modelfc-postmerge-{name}.service').read_text()
-            for path in ('/var/lib/modelfc', '/root/modelfc-state', '/root/dev/modelfc', '/etc/modelfc-validator'):
+            for path in ('/var/lib/modelfc', '/var/lib/modelfc/state', '/var/lib/modelfc/history'):
                 with self.subTest(unit=name, path=path):
                     self.assertIn('InaccessiblePaths=' + path + '\n', text)
+            for legacy in ('/root/modelfc-state', '/root/dev/modelfc', '/etc/modelfc-validator'):
+                self.assertIn('InaccessiblePaths=-' + legacy + '\n', text)
 
 
 class Systemd255SerializationTest(unittest.TestCase):
@@ -3139,6 +3160,12 @@ class TestTimingProgress(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         (self.root / "tests").mkdir()
+        # A disposable stand-in for the fixed entrypoint exercises the same
+        # instrumentation without running the real release acceptance suite.
+        module = self.root / "ops/vps/deployment_acceptance.py"
+        module.parent.mkdir(parents=True)
+        module.write_text("import unittest\n"
+                          "unittest.main(module=None, argv=['fixture', 'discover', '-v', '-s', 'tests'])\n")
 
     def source(self, content):
         (self.root / "tests/test_sample.py").write_text(textwrap.dedent(content))
@@ -3146,7 +3173,7 @@ class TestTimingProgress(unittest.TestCase):
     def capture(self, *, instrument=True, timeout=5):
         progress = deploy.TestProgress(deploy.test_identifiers(self.root)) if instrument else None
         result = deploy.capture_test_process(
-            [sys.executable, "-B", "-m", "unittest", "discover", "-v", "-s", "tests"],
+            [sys.executable, "-B", "-m", "ops.vps.deployment_acceptance"],
             cwd=self.root, env={"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"},
             timeout=timeout, progress=progress)
         return result, progress
@@ -3396,7 +3423,7 @@ class BoundedReleaseRetentionTests(unittest.TestCase):
             self.assertEqual(pruned, [])
             self.assertTrue(old.is_dir())
 
-    def test_deploy_invokes_bounded_prune_after_promotion(self):
+    def test_deploy_retains_releases_after_promotion(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "modelfc"
             releases = root / "releases"
@@ -3408,7 +3435,6 @@ class BoundedReleaseRetentionTests(unittest.TestCase):
             current = root / "current"
             current.symlink_to(active)
 
-            calls = []
             def fake_promote(cand, sha, *, current, releases, on_publish_attempt=None):
                 if on_publish_attempt:
                     on_publish_attempt()
@@ -3424,7 +3450,7 @@ class BoundedReleaseRetentionTests(unittest.TestCase):
                  patch.object(deploy, "verify_venv_size"), \
                  patch.object(deploy, "promote", side_effect=fake_promote), \
                  patch.object(deploy, "adopt_api"), \
-                 patch.object(deploy, "prune_releases", side_effect=lambda **kw: calls.append(kw) or []) as mock_prune:
+                 patch.object(deploy, "prune_releases") as mock_prune:
                 res = deploy.deploy(
                     "b" * 40, root=root, releases=releases, current=current, control=control,
                     check_boundary=lambda: None, test_runner=lambda c, s: 12,
@@ -3432,10 +3458,83 @@ class BoundedReleaseRetentionTests(unittest.TestCase):
                 )
             self.assertEqual(res["status"], "PASS")
             self.assertEqual(res["promotion_status"], "PROMOTED")
-            self.assertEqual(mock_prune.call_count, 1)
-            self.assertEqual(calls[0]["previous"], active)
-            self.assertEqual(calls[0]["releases"], releases)
-            self.assertEqual(calls[0]["current"], current)
+            mock_prune.assert_not_called()
+            self.assertTrue(active.is_dir())
+            self.assertTrue(candidate.is_dir())
+
+class ContaboControllerContractTests(unittest.TestCase):
+    def test_direct_relative_and_absolute_current_links_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            releases = root / "releases"
+            release = releases / ("a" * 40 + "-" + "b" * 12)
+            release.mkdir(parents=True)
+            current = root / "current"
+            for valid in (str(release), "releases/" + release.name):
+                current.symlink_to(valid)
+                with patch.object(deploy, "head", return_value="a" * 40):
+                    self.assertEqual(deploy.current_release(current=current, releases=releases),
+                                     (release, "a" * 40))
+                current.unlink()
+            for invalid in ("./releases/" + release.name, "releases/../releases/" + release.name,
+                            "../releases/" + release.name, "/other/" + release.name):
+                current.symlink_to(invalid)
+                with patch.object(deploy, "head") as head:
+                    with self.assertRaisesRegex(deploy.Failure, "SOURCE_INVALID"):
+                        deploy.current_release(current=current, releases=releases)
+                    head.assert_not_called()
+                current.unlink()
+            alias = releases / ("c" * 40 + "-" + "d" * 12)
+            alias.symlink_to(release, target_is_directory=True)
+            current.symlink_to("releases/" + alias.name)
+            with self.assertRaisesRegex(deploy.Failure, "SOURCE_INVALID"):
+                deploy.current_release(current=current, releases=releases)
+
+    def test_approval_marker_requires_root_owned_protected_path(self):
+        import stat
+        from types import SimpleNamespace
+        marker = Path("/etc/zeno-factory/modelfc-github-deploy-approved")
+        def info(mode, uid=0, gid=0, links=1):
+            return SimpleNamespace(st_mode=mode, st_uid=uid, st_gid=gid, st_nlink=links)
+        directory = info(stat.S_IFDIR | 0o755)
+        regular = info(stat.S_IFREG | 0o600)
+        def check(file, parent=directory):
+            def lstat(path):
+                if path == marker:
+                    if isinstance(file, Exception):
+                        raise file
+                    return file
+                return parent
+            with patch.object(deploy, "DEPLOY_APPROVAL", marker), patch.object(Path, "lstat", lstat):
+                return deploy.deployment_approved()
+        self.assertTrue(check(regular))
+        for invalid in (FileNotFoundError(), info(stat.S_IFLNK | 0o777),
+                        info(stat.S_IFREG | 0o622), info(stat.S_IFREG | 0o600, uid=1001),
+                        info(stat.S_IFREG | 0o600, gid=1001), info(stat.S_IFREG | 0o600, links=2)):
+            self.assertFalse(check(invalid))
+        for parent in (info(stat.S_IFDIR | 0o777), info(stat.S_IFDIR | 0o755, uid=1001),
+                       info(stat.S_IFLNK | 0o777)):
+            self.assertFalse(check(regular, parent))
+
+    def test_ssh_binding_probe_and_fenced_deploy_do_not_start_deploy(self):
+        import io
+        sha = "a" * 40
+        for request, expected in (
+                ("verify modelfc-ssh-binding", {"status": "PASS", "check": "modelfc-ssh-binding"}),
+                ("deploy stevengalvis/modelfc " + sha,
+                 {**deploy.report(sha), "reason": "STATE_BOUNDARY_FAILED"})):
+            with self.subTest(request=request), patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": request}), patch.object(
+                    deploy, "deployment_approved", return_value=False), patch.object(
+                    deploy, "deploy") as execute, patch("sys.stdout", new_callable=io.StringIO) as output:
+                self.assertEqual(deploy.main(), 0)
+                self.assertEqual(json.loads(output.getvalue()), expected)
+                execute.assert_not_called()
+        with patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": "deploy stevengalvis/modelfc " + sha}), patch.object(
+                deploy, "deployment_approved", return_value=True), patch.object(
+                deploy, "deploy", return_value=deploy.report(sha)) as execute, patch("sys.stdout", new_callable=io.StringIO):
+            self.assertEqual(deploy.main(), 0)
+            execute.assert_called_once_with(sha)
+
 
 if __name__ == "__main__":
     unittest.main()

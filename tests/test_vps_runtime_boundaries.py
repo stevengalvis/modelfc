@@ -57,7 +57,7 @@ class TestNetworkProof(unittest.TestCase):
             bus = stack.enter_context(patch.object(deploy, "command", return_value=text, side_effect=bus_error))
             head = stack.enter_context(patch.object(deploy, "head", return_value=self.sha))
             candidate = stack.enter_context(patch.object(deploy, "capture_test_process", return_value=
-                (0, b"Ran 1 test in 0.01s\n\nOK\n", False)))
+                (0, b"Ran 14 tests in 0.01s\n\nOK\n", False)))
             result = deploy.run_tests()
         return result, candidate, head, bus
 
@@ -70,7 +70,9 @@ class TestNetworkProof(unittest.TestCase):
         self.assertEqual(self.reads, ["/proc/self/ns/net"])
         self.assertIn("PrivateNetwork", bus.call_args.args[0])
         self.assertEqual(bus.call_args.kwargs["env"], {"PATH": "/usr/bin:/bin", "LANG": "C"})
-        self.assertTrue(json.loads(self.output.read_text())["state_boundary_enforced"])
+        report = json.loads(self.output.read_text())
+        self.assertTrue(report["state_boundary_enforced"])
+        self.assertEqual(report["tests_run"], 14)
 
     def test_same_namespace_or_unreadable_self_prevents_all_candidate_execution(self):
         for kwargs in ({"namespace": 100}, {"stat_error": PermissionError(errno.EACCES, "denied")},
