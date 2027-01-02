@@ -45,6 +45,7 @@ CGROUP_ROOT = Path("/sys/fs/cgroup")
 PENDING_SERVICE = CONTROL / "service-pending.json"
 REQUEST = CONTROL / "test-request.json"
 TEST_OUTPUT = REPORTS / "test-result.json"
+DESTINATION_ACCEPTANCE_COUNT = 14
 TEST_STDERR_LIMIT = 65536
 DIAGNOSTIC_LIMIT = 4096
 DIAGNOSTIC_IDS = 8
@@ -1530,10 +1531,7 @@ def deploy(sha, *, root=ROOT, releases=RELEASES, current=CURRENT, control=CONTRO
                 _, value["final_sha"] = current_release(current=current, releases=releases)
             value.update(status="PASS", reason="OK", final_sha=sha,
                          promotion_status="PROMOTED")
-            try:
-                prune_releases(releases=releases, current=current, previous=active)
-            except (OSError, Failure, ValueError):
-                pass
+            # Retained releases are operator-managed; promotion never prunes them.
     except Failure as error:
         value.update(status="FAIL", reason=error.code)
         if error.code == "SUPERSEDED":
@@ -1592,7 +1590,7 @@ def verify_test_network(controller_netns):
 
 
 # Fixed bootstrap, not a selectable command or a candidate-supplied helper.
-# The original unittest CLI still owns discovery, reporting and exit status.
+# The fixed release acceptance module owns reporting and exit status.
 TEST_BOOTSTRAP = r"""
 import json, os, runpy, sys, time, unittest
 fd = int(sys.argv[1])
@@ -1627,9 +1625,9 @@ class TimedResult(unittest.TextTestResult):
             emit("finish")
         super().stopTest(test)
 unittest.TextTestRunner.resultclass = TimedResult
-sys.argv = ["python -m unittest", "discover", "-v", "-s", "tests"]
+sys.argv = ["ops.vps.deployment_acceptance"]
 try:
-    runpy.run_module("unittest", run_name="__main__")
+    runpy.run_module("ops.vps.deployment_acceptance", run_name="__main__")
 finally:
     emit("end")
     os.close(fd)
@@ -1920,8 +1918,8 @@ def run_tests():
         classification = None
         progress = TestProgress(allowed)
         try:
-            code, captured, truncated = capture_test_process([str(release / ".venv/bin/python"), "-B", "-m", "unittest",
-                                  "discover", "-v", "-s", "tests"], cwd=release, env=env,
+            code, captured, truncated = capture_test_process([str(release / ".venv/bin/python"), "-B", "-m",
+                                  "ops.vps.deployment_acceptance"], cwd=release, env=env,
                                       timeout=600, progress=progress)
         except TestCaptureFailure as error:
             code, captured, truncated = None, error.captured, error.truncated
@@ -1935,8 +1933,8 @@ def run_tests():
             r"(OK(?: \([^\r\n]*\))?|FAILED(?: \([^\r\n]*\))?)\r?\n*\Z", stderr)
         if match and classification is None:
             value["tests_run"] = int(match.group(1))
-        if (code == 0 and match and value["tests_run"] > 0
-                and match.group(2).startswith("OK")):
+        if (code == 0 and match and value["tests_run"] == DESTINATION_ACCEPTANCE_COUNT
+                and match.group(2) == "OK"):
             value["tests_status"] = "PASS"
         else:
             value["diagnostics"] = extended_diagnostics(
