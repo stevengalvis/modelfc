@@ -34,9 +34,10 @@ SYSTEMD_UNIT_DIR = Path("/etc/systemd/system")
 DEFAULT_RETAIN_RELEASES = 5
 CONTROL = Path("/var/lib/modelfc-deploy")
 REPORTS = CONTROL / "reports"
-STATE = Path("/root/modelfc-state")
-HISTORY = Path("/root/dev/modelfc")
 RUNTIME_DATA = Path("/var/lib/modelfc")
+STATE = RUNTIME_DATA / "state"
+HISTORY = RUNTIME_DATA / "history"
+DEPLOY_APPROVAL = Path("/etc/zeno-factory/modelfc-github-deploy-approved")
 TRUSTED = Path("/opt/modelfc-deploy/deploy_main.py")
 SERVICE = "modelfc-postmerge-tests.service"
 ACQUISITION_SERVICE = "modelfc-postmerge-acquisition@{}.service"
@@ -149,9 +150,12 @@ def current_release(*, current=CURRENT, releases=RELEASES):
             raise Failure("SOURCE_INVALID")
         return None, None
     target = os.readlink(current)
-    # Require one direct absolute link to a release, with no intermediate links.
+    # Accept only a direct absolute link or its exact sibling-relative spelling.
+    # release_path rejects symlink candidates and invalid identities.
     path = release_path(Path(target).name, releases=releases)
-    if target != str(path) or not path.is_dir():
+    direct_relative = (current.parent == releases.parent and
+                       target == f"{releases.name}/{path.name}")
+    if (target != str(path) and not direct_relative) or not path.is_dir():
         raise Failure("SOURCE_INVALID")
     revision = head(path)
     if revision != RELEASE_ID.fullmatch(path.name).group(1):
@@ -444,6 +448,12 @@ def verify_mount_helper():
             os.close(directory)
 
 
+def inaccessible_paths(fields):
+    # systemd retains the optional-path prefix in effective properties.
+    # Strip exactly one prefix, never normalize or resolve alternate paths.
+    return {path.removeprefix("-") for path in fields.get("InaccessiblePaths", "").split()}
+
+
 def boundary(*, root=ROOT, releases=RELEASES, control=CONTROL, state=STATE,
              service=SERVICE):
     deployment_account_groups()
@@ -489,7 +499,7 @@ def boundary(*, root=ROOT, releases=RELEASES, control=CONTROL, state=STATE,
     except Failure:
         raise Failure("STATE_BOUNDARY_FAILED") from None
     fields = service_properties(service, properties)
-    hidden = fields.get("InaccessiblePaths", "").split()
+    hidden = inaccessible_paths(fields)
     if (not service_environment_valid(fields, bytecode=True)
             or fields.get("StandardInput") != "null"
             or not lifecycle_valid(fields, 630)
@@ -549,7 +559,7 @@ def dependency_boundary(release, *, releases=None):
     except Failure:
         raise Failure("STATE_BOUNDARY_FAILED") from None
     fields = service_properties(instance, properties)
-    hidden = fields.get("InaccessiblePaths", "").split()
+    hidden = inaccessible_paths(fields)
     if (not service_environment_valid(fields, bytecode=False)
             or fields.get("StandardInput") != "null"
             or not lifecycle_valid(fields, 510)
@@ -652,7 +662,7 @@ def acquisition_boundary(release_id):
         if (not service_environment_valid(fields, bytecode=True)
                 or any(fields.get(key) != value for key, value in expected.items())
                 or not {str(STATE), str(HISTORY), str(CONTROL), str(RUNTIME_DATA), "/etc/modelfc-validator"}
-                <= set(fields.get("InaccessiblePaths", "").split())
+                <= inaccessible_paths(fields)
                 or not trusted_exec_start(fields.get("ExecStart"),
                     ["/usr/bin/python3", "-I", str(TRUSTED), "--acquire-service", release_id])
                 or not trusted_exec_start(fields.get("ExecStartEx"),
@@ -1956,6 +1966,21 @@ def run_tests():
     return value["tests_status"] == "PASS" and value["state_boundary_enforced"]
 
 
+def deployment_approved():
+    """Root-managed, non-symlink marker; absence or unsafe metadata denies SSH deploy."""
+    try:
+        for parent in DEPLOY_APPROVAL.parents:
+            info = parent.lstat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+                return False
+        info = DEPLOY_APPROVAL.lstat()
+        return (stat.S_ISREG(info.st_mode) and info.st_uid == 0
+                and info.st_gid == 0 and info.st_nlink == 1
+                and not info.st_mode & 0o022)
+    except OSError:
+        return False
+
+
 def main():
     if len(sys.argv) == 3 and sys.argv[1] == "--acquire-service" and "SSH_ORIGINAL_COMMAND" not in os.environ:
         acquire_service(sys.argv[2])
@@ -1967,8 +1992,16 @@ def main():
     if len(sys.argv) == 2 and sys.argv[1] == "--run-tests" and "SSH_ORIGINAL_COMMAND" not in os.environ:
         return 0 if run_tests() else 1
     requested = os.environ.get("SSH_ORIGINAL_COMMAND", "")
+    if requested == "verify modelfc-ssh-binding":
+        # Authentication-only probe, valid even while deployment is fenced.
+        print('{"status":"PASS","check":"modelfc-ssh-binding"}')
+        return 0
     match = re.fullmatch(r"deploy stevengalvis/modelfc ([0-9a-f]{40})", requested)
-    value = deploy(match.group(1) if match else "")
+    if match and not deployment_approved():
+        value = report(match.group(1))
+        value["reason"] = "STATE_BOUNDARY_FAILED"
+    else:
+        value = deploy(match.group(1) if match else "")
     public = {field: value[field] for field in FIELDS}
     if "failure_diagnostics" in value:
         public["failure_diagnostics"] = value["failure_diagnostics"]

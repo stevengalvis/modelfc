@@ -1107,3 +1107,14 @@ and effective units against the reviewed source; reconcile any host-specific
 path or API-handoff differences explicitly. A merged release does not itself
 replace the trusted controller. Keep the installed backup and previous release
 until the operator verifies exact-SHA adoption and approves retention separately.
+
+The portable controller protects /var/lib/modelfc/state and /var/lib/modelfc/history
+under the existing /var/lib/modelfc barrier. Legacy roots remain optional hidden
+paths in unit templates for old installations. Direct sibling-relative release
+links are accepted without allowing alternate paths or symlink candidates.
+The root-owned /etc/zeno-factory/modelfc-github-deploy-approved marker is required
+before the forced SSH command starts a deployment. Missing, symlinked or unsafe
+markers fail closed. The exact verify modelfc-ssh-binding forced command returns
+only the authentication probe response without starting deployment, even while
+admission is fenced. During installation verify the actual marker and unit
+permissions and compare the effective host controller before enabling intake.
