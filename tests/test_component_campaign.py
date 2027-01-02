@@ -17,6 +17,12 @@ class ComponentCampaignTests(unittest.TestCase):
         # separately in the deployment-only interpreter, never broad discovery.
         cls.observations = {case: cls.binding.run(case) for case in campaign.CASES if case != 'focused'}
 
+    def test_focused_bootstrap_is_the_production_entrypoint(self):
+        self.assertIn('runpy.run_module("ops.vps.deployment_acceptance", run_name="__main__")',
+                      self.binding.focused)
+        self.assertNotIn('runpy.run_module("unittest", run_name="__main__")', self.binding.focused)
+        self.assertIn('runpy.run_module("unittest", run_name="__main__")', self.binding.baseline)
+
     def test_all_real_public_cases_and_fault_attribution(self):
         for case, observation in self.observations.items():
             with self.subTest(case=case):
