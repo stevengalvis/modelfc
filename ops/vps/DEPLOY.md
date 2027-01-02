@@ -373,15 +373,18 @@ SHA, reaps acquisition processes, validates and exports the independent reposito
 to a fresh permanent candidate, reverifies HEAD and tracked source, then
 installs `requirements-deploy.lock` into a fresh `.venv` at the candidate's permanent
 path through the narrowly writable dependency service, verifies every tracked
-source blob against the reviewed Git commit, and runs the complete offline
-tests in the installed systemd sandbox. It verifies tracked source again before
+source blob against the reviewed Git commit, and runs the fixed 14-test offline
+`ops.vps.deployment_acceptance` suite in the installed systemd sandbox. The full
+unittest discovery remains in GitHub CI; it is not repeated on the production host. It verifies tracked source again before
 promotion. Package installation has no production state or provider credential.
 The host fingerprints the fresh virtualenv's Python interpreter links/files and
 `pyvenv.cfg` before package installation and rejects the candidate if those
 bootstrap artifacts change. This narrow check does not make arbitrary installed
 Python packages safe: approved dependency artifacts are part of the trusted
 runtime, while their build and installation execution remains sandboxed.
-Successful tests must produce a positive final unittest count on stderr.
+Successful destination acceptance must exit zero with exactly 14 tests and an
+unqualified `OK` terminal summary on stderr. Skipped, incomplete, broad-discovery
+and failed runs cannot pass.
 Promotion creates a temporary absolute symlink and atomically replaces
 `/srv/modelfc/current`. The old successful release remains on disk. A failed
 candidate never reaches publication and is removed only if it was created by
@@ -432,7 +435,7 @@ host execution context is used, independent of coding-agent mount restrictions.
 
 ### Supplemental unittest timing (source only)
 
-The trusted test runner wraps the same unittest discovery/verbose CLI with
+The trusted test runner wraps the fixed offline acceptance module with
 startTest/stopTest observations. A separate nonblocking pipe carries bounded
 monotonic microsecond events; no new execution mode, SSH selector, service,
 identity, permission, path or validator capability is added. The production budget is now a fixed 600-second child deadline and 630-second
@@ -1093,3 +1096,14 @@ inherited-test progress recognition require a separately authorized controller
 installation; the workflow and default-branch observer must also contain the new
 schema. Older combinations fail closed or omit optional diagnostics. This change
 does not explain or fix the underlying PR258 timeout, nor backfill its old artifact.
+
+### Contabo controller reconciliation (ZEN-369)
+
+The 2027-01-01 recovery measured the fixed destination suite at 21.7 seconds.
+Keep the trusted controller on the fixed acceptance entrypoint and retain all
+published releases. Full discovery remains mandatory in the GitHub test job.
+Before installing a reviewed controller, compare the running root-owned file
+and effective units against the reviewed source; reconcile any host-specific
+path or API-handoff differences explicitly. A merged release does not itself
+replace the trusted controller. Keep the installed backup and previous release
+until the operator verifies exact-SHA adoption and approves retention separately.
