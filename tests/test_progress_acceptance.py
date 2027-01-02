@@ -27,6 +27,19 @@ class ProgressAcceptanceTests(unittest.TestCase):
             self.assertEqual(set(after)-set(before), {'test_admission_window'})
             self.assertNotIn('adopt_api',after)
             compile(candidate,str(path),'exec')
+    def test_compatibility_unit_is_pinned_and_independent_of_production(self):
+        path=acceptance.compatibility_unit(ROOT)
+        self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), acceptance.UNIT_SHA256)
+        self.assertNotEqual(path, ROOT/'deploy/modelfc-postmerge-tests.service')
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            historical=root/acceptance.COMPATIBILITY_UNIT
+            historical.parent.mkdir(parents=True)
+            historical.write_bytes(path.read_bytes())
+            self.assertEqual(acceptance.compatibility_unit(root), historical)
+            historical.write_bytes(path.read_bytes()+b'\n')
+            with self.assertRaisesRegex(RuntimeError,'UNIT_HASH'):
+                acceptance.compatibility_unit(root)
     def test_fixture_compiles_for_every_fixed_mode(self):
         for mode in ('normal','failure','malformed','flood','timeout'):
             compile(acceptance.FIXTURE.replace('__MODE__',repr(mode)),mode,'exec')

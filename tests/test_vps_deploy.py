@@ -2917,10 +2917,10 @@ class RuntimeDataProtectionTest(unittest.TestCase):
     def test_all_postmerge_units_keep_portable_and_legacy_protections(self):
         for name in ('tests', 'dependencies@', 'acquisition@'):
             text = (SOURCE.parents[2] / f'deploy/modelfc-postmerge-{name}.service').read_text()
-            for path in ('/var/lib/modelfc', '/var/lib/modelfc/state', '/var/lib/modelfc/history', '/etc/modelfc-validator'):
+            for path in ('/var/lib/modelfc', '/var/lib/modelfc/state', '/var/lib/modelfc/history'):
                 with self.subTest(unit=name, path=path):
                     self.assertIn('InaccessiblePaths=' + path + '\n', text)
-            for legacy in ('/root/modelfc-state', '/root/dev/modelfc'):
+            for legacy in ('/root/modelfc-state', '/root/dev/modelfc', '/etc/modelfc-validator'):
                 self.assertIn('InaccessiblePaths=-' + legacy + '\n', text)
 
 

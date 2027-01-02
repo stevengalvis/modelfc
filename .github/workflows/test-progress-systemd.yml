@@ -10,6 +10,7 @@ on:
       - 'tests/test_vps_runtime_boundaries.py'
       - 'tests/fixtures/vps/deploy_main_*.py.txt'
       - 'deploy/modelfc-postmerge-tests.service'
+      - 'tests/fixtures/vps/modelfc-postmerge-tests-4833.service.txt'
       - '.github/workflows/test-progress-systemd.yml'
 permissions:
   contents: read

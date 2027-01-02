@@ -1118,3 +1118,10 @@ markers fail closed. The exact verify modelfc-ssh-binding forced command returns
 only the authentication probe response without starting deployment, even while
 admission is fenced. During installation verify the actual marker and unit
 permissions and compare the effective host controller before enabling intake.
+
+The two historical compatibility-candidate systemd CI jobs use the separately
+pinned `tests/fixtures/vps/modelfc-postmerge-tests-4833.service.txt` bytes, not
+the mutable production unit. This preserves their original UNIT_HASH and candidate
+contracts; neither job proves acceptance of a new installed controller. The three
+production postmerge units hide `/etc/modelfc-validator` when present, but use the
+optional `-` prefix so Contabo does not fail namespace setup when it is absent.

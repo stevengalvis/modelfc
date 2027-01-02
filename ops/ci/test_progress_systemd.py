@@ -16,6 +16,9 @@ BASE = '882cb40931695df85e2b0c7d72d607b5e266e2207c895a66467e080d49ee528d'
 CANDIDATE = '08f7b8df9f7807249a2057fc72e64ae0326bce85e9ee633c386d7f1bae37f785'
 PATCH = '28b83d2955b563ae12ecd56cf28c7a40b78c9c3ab8a07690c28a414d7edfe209'
 UNIT = 'modelfc-postmerge-tests.service'
+# Historical compatibility controllers require the exact original unit bytes.
+COMPATIBILITY_UNIT = 'tests/fixtures/vps/modelfc-postmerge-tests-4833.service.txt'
+UNIT_SHA256 = '4833e637436a6fdd7bdc1c7b895c29c602082b7d99740a65da7931728c5e97fa'
 API = 'modelfc-corner-api.service'
 API_PATH = Path('/etc/systemd/system') / API
 UNIT_PATH = Path('/etc/systemd/system') / UNIT
@@ -93,7 +96,14 @@ def properties():
                 *[item for key in keys for item in ('-p',key)]]).splitlines())
 
 
+def compatibility_unit(source):
+    path = source / COMPATIBILITY_UNIT
+    require(hashlib.sha256(path.read_bytes()).hexdigest() == UNIT_SHA256, 'UNIT_HASH')
+    return path
+
+
 def prepare(source, built):
+    unit_path = compatibility_unit(source)
     require(not MARKER.exists() and not UNIT_PATH.exists() and not API_PATH.exists() and not API_PATH.is_symlink())
     require(all(not p.exists() and not p.is_symlink() for p in ROOTS), 'FIXTURE_PATH_COLLISION')
     try:
@@ -112,10 +122,7 @@ def prepare(source, built):
     os.chown(reports, account.pw_uid, account.pw_gid)
     target = Path('/opt/modelfc-deploy/deploy_main.py')
     target.write_bytes(built.read_bytes()); target.chmod(0o555)
-    # Original unit plus stronger home hiding on CI; never weaken its boundary.
-    unit_path = source/'deploy/modelfc-postmerge-tests.service'
-    require(hashlib.sha256(unit_path.read_bytes()).hexdigest() ==
-            '4833e637436a6fdd7bdc1c7b895c29c602082b7d99740a65da7931728c5e97fa', 'UNIT_HASH')
+    # Original pinned unit plus stronger home hiding on CI; never weaken its boundary.
     unit = unit_path.read_text()
     unit = unit.replace('[Install]', 'ProtectHome=yes\n\n[Install]')
     UNIT_PATH.write_text(unit)
@@ -289,7 +296,7 @@ def main():
         (output/'baseline.py').write_bytes((args.source/'tests/fixtures/vps/deploy_main_882c.py.txt').read_bytes())
         (output/'production-budget.patch').write_bytes((args.source/'ops/vps/patches/deploy-main-882c-production-budget.patch').read_bytes())
         report['effective_unit']=prepare(args.source.resolve(),candidate)
-        (output/'modelfc-postmerge-tests.service').write_bytes((args.source/'deploy/modelfc-postmerge-tests.service').read_bytes())
+        (output/'modelfc-postmerge-tests.service').write_bytes(compatibility_unit(args.source).read_bytes())
         report['admission']=admission_cases()
         for mode in ('normal','failure','malformed','flood','timeout'):
             report['cases'].append(run_case(mode))

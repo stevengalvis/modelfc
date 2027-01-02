@@ -27,7 +27,7 @@ InaccessiblePaths=/var/lib/modelfc/history
 InaccessiblePaths=-/root/modelfc-state
 InaccessiblePaths=-/root/dev/modelfc
 InaccessiblePaths=/var/lib/modelfc-deploy
-InaccessiblePaths=/etc/modelfc-validator
+InaccessiblePaths=-/etc/modelfc-validator
 StandardOutput=null
 StandardError=null
 Environment=PYTHONDONTWRITEBYTECODE=1
