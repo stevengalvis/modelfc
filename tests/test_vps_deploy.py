@@ -2077,7 +2077,10 @@ class IsolatedBoundaryTest(unittest.TestCase):
         request.write_text(json.dumps({"release_id": self.release.name, "sha": self.sha, "controller_netns": [4, 2]}))
         cases = ((b"Ran 999 tests in 0.01s\n\nOK\n", b"no summary\n", 0, False, 0),
                  (b"", b"Ran 0 tests in 0.01s\n\nOK\n", 0, False, 0),
-                 (b"", b"Ran 3 tests in 0.01s\n\nOK\n", 0, True, 3),
+                 (b"", b"Ran 3 tests in 0.01s\n\nOK\n", 0, False, 3),
+                 (b"", b"Ran 3951 tests in 0.01s\n\nOK\n", 0, False, 3951),
+                 (b"", b"Ran 14 tests in 0.01s\n\nOK (skipped=1)\n", 0, False, 14),
+                 (b"", b"Ran 14 tests in 0.01s\n\nOK\n", 0, True, 14),
                  (b"", b"Ran 3 tests in 0.01s\n\nFAILED (errors=1)\n", 1, False, 3))
         for stdout, stderr, code, expected, count in cases:
             with self.subTest(stderr=stderr), patch.object(deploy, "verify_test_network"), patch.object(deploy, "RELEASES", self.releases), patch.object(
@@ -2094,6 +2097,9 @@ class IsolatedBoundaryTest(unittest.TestCase):
                 self.assertNotIn("GITHUB_TOKEN", run.call_args.kwargs["env"])
                 self.assertNotIn("SSH_AUTH_SOCK", run.call_args.kwargs["env"])
                 self.assertEqual(run.call_args.kwargs["cwd"], self.release)
+                self.assertEqual(run.call_args.args[0], [str(self.release / ".venv/bin/python"),
+                    "-B", "-m", "ops.vps.deployment_acceptance"])
+                self.assertEqual(run.call_args.kwargs["timeout"], 600)
         with self.assertRaisesRegex(deploy.Failure, "SOURCE_INVALID"):
             deploy.release_path("../../etc", releases=self.releases)
 
@@ -2244,7 +2250,7 @@ class TestFailureDiagnosticsTest(unittest.TestCase):
         header = f"FAIL: test_case_0 ({self.names[0]})\n".encode()
         for code, summary, expected in ((1,b"OK",False), (0,b"FAILED (failures=1)",False),
                                          (0,b"OK",True)):
-            stderr = header + b"Ran 1 test in 0.01s\n\n" + summary + b"\n"
+            stderr = header + b"Ran 14 tests in 0.01s\n\n" + summary + b"\n"
             with self.subTest(code=code, summary=summary), patch.object(deploy, "REQUEST", self.request), patch.object(
                     deploy, "TEST_OUTPUT", self.output), patch.object(deploy, "RELEASES", self.root), patch.object(
                     deploy, "head", return_value=self.sha), patch.object(deploy, "verify_test_network"), patch.object(
@@ -2252,7 +2258,7 @@ class TestFailureDiagnosticsTest(unittest.TestCase):
                     deploy, "capture_test_process", return_value=(code,stderr,False)):
                 self.assertEqual(deploy.run_tests(), expected)
             result = json.loads(self.output.read_text())
-            self.assertEqual(result["tests_run"], 1)
+            self.assertEqual(result["tests_run"], 14)
             if expected:
                 self.assertNotIn("diagnostics", result)
             else:
@@ -2433,14 +2439,14 @@ class TestFailureDiagnosticsTest(unittest.TestCase):
         for code, summary, expected in ((0, "OK", True), (1, "FAILED (failures=1)", False)):
             def capture(*args, **kwargs):
                 kwargs["progress"].feed(b"secret malformed event\n")
-                return code, f"Ran 1 test in 0.01s\n\n{summary}\n".encode(), False
+                return code, f"Ran 14 tests in 0.01s\n\n{summary}\n".encode(), False
             with patch.object(deploy, "REQUEST", self.request), patch.object(deploy, "TEST_OUTPUT", self.output), patch.object(
                     deploy, "RELEASES", self.root), patch.object(deploy, "head", return_value=self.sha), patch.object(
                     deploy, "verify_test_network"), patch.object(deploy.os, "access", return_value=False), patch.object(
                     deploy, "capture_test_process", side_effect=capture):
                 self.assertEqual(deploy.run_tests(), expected)
             report = json.loads(self.output.read_text())
-            self.assertEqual(report["tests_run"], 1)
+            self.assertEqual(report["tests_run"], 14)
             self.assertNotIn("secret", json.dumps(report))
             if expected:
                 self.assertNotIn("diagnostics", report)
@@ -3139,6 +3145,12 @@ class TestTimingProgress(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         (self.root / "tests").mkdir()
+        # A disposable stand-in for the fixed entrypoint exercises the same
+        # instrumentation without running the real release acceptance suite.
+        module = self.root / "ops/vps/deployment_acceptance.py"
+        module.parent.mkdir(parents=True)
+        module.write_text("import unittest\n"
+                          "unittest.main(module=None, argv=['fixture', 'discover', '-v', '-s', 'tests'])\n")
 
     def source(self, content):
         (self.root / "tests/test_sample.py").write_text(textwrap.dedent(content))
@@ -3146,7 +3158,7 @@ class TestTimingProgress(unittest.TestCase):
     def capture(self, *, instrument=True, timeout=5):
         progress = deploy.TestProgress(deploy.test_identifiers(self.root)) if instrument else None
         result = deploy.capture_test_process(
-            [sys.executable, "-B", "-m", "unittest", "discover", "-v", "-s", "tests"],
+            [sys.executable, "-B", "-m", "ops.vps.deployment_acceptance"],
             cwd=self.root, env={"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"},
             timeout=timeout, progress=progress)
         return result, progress
@@ -3396,7 +3408,7 @@ class BoundedReleaseRetentionTests(unittest.TestCase):
             self.assertEqual(pruned, [])
             self.assertTrue(old.is_dir())
 
-    def test_deploy_invokes_bounded_prune_after_promotion(self):
+    def test_deploy_retains_releases_after_promotion(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "modelfc"
             releases = root / "releases"
@@ -3408,7 +3420,6 @@ class BoundedReleaseRetentionTests(unittest.TestCase):
             current = root / "current"
             current.symlink_to(active)
 
-            calls = []
             def fake_promote(cand, sha, *, current, releases, on_publish_attempt=None):
                 if on_publish_attempt:
                     on_publish_attempt()
@@ -3424,7 +3435,7 @@ class BoundedReleaseRetentionTests(unittest.TestCase):
                  patch.object(deploy, "verify_venv_size"), \
                  patch.object(deploy, "promote", side_effect=fake_promote), \
                  patch.object(deploy, "adopt_api"), \
-                 patch.object(deploy, "prune_releases", side_effect=lambda **kw: calls.append(kw) or []) as mock_prune:
+                 patch.object(deploy, "prune_releases") as mock_prune:
                 res = deploy.deploy(
                     "b" * 40, root=root, releases=releases, current=current, control=control,
                     check_boundary=lambda: None, test_runner=lambda c, s: 12,
@@ -3432,10 +3443,9 @@ class BoundedReleaseRetentionTests(unittest.TestCase):
                 )
             self.assertEqual(res["status"], "PASS")
             self.assertEqual(res["promotion_status"], "PROMOTED")
-            self.assertEqual(mock_prune.call_count, 1)
-            self.assertEqual(calls[0]["previous"], active)
-            self.assertEqual(calls[0]["releases"], releases)
-            self.assertEqual(calls[0]["current"], current)
+            mock_prune.assert_not_called()
+            self.assertTrue(active.is_dir())
+            self.assertTrue(candidate.is_dir())
 
 if __name__ == "__main__":
     unittest.main()
